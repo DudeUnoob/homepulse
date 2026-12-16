@@ -1,0 +1,82 @@
+* {box-sizing:border-box}
+:root {
+  color-scheme:light dark;
+  --bg:#f3f6fa; --panel:white; --ink:#152239; --muted:#596981; --line:#dde4ed;
+  --blue:#2466d9; --green:#00856d; --red:#c03936; --amber:#ad6200; --purple:#804dc7;
+}
+@media(prefers-color-scheme:dark){
+  :root {--bg:#0c111a; --panel:#141c29; --ink:#ecf2fb; --muted:#9babc2; --line:#293448;
+    --blue:#70adff; --green:#46d8b1; --red:#ff8381; --amber:#ffbf66; --purple:#c59aff}
+}
+body {margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+.wrap {width:min(1152px,94%);margin:auto}
+.row,.field,.brand,.legend {display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+header {background:var(--panel);border-bottom:1px solid var(--line);padding:15px 0}
+.brand {font-size:21px;letter-spacing:-.8px;gap:9px}
+svg {width:32px;fill:none;stroke:var(--blue);stroke-width:2.6;stroke-linejoin:round}
+.title {margin:28px 0 12px;justify-content:flex-start}
+h1,h2,h3 {margin:0;font-weight:620;letter-spacing:-.025em}
+h1 {font-size:clamp(20px,3vw,30px)}
+h2 {font-size:18px}
+h3 {font-size:14px;color:var(--muted)}
+small,#live,.legend,.field span {color:var(--muted);font-size:13px}
+#live::before,.legend span::before,#status::before {content:"";display:inline-block;background:currentColor;border-radius:50%;width:7px;height:7px;margin-right:7px;vertical-align:2px}
+.good,.legend span:first-child {color:var(--green)!important}
+.bad,.legend span:nth-child(2),#off {color:var(--red)}
+.pending {color:var(--amber)}
+#status,.warning,.active {background:color-mix(in srgb,currentColor 9%,transparent)}
+#status {padding:4px 11px;border-radius:20px;font-size:12px}
+#summary {display:flex;gap:8px 25px;flex-wrap:wrap}
+#summary b {margin-left:6px}
+.warning {color:var(--red);padding:12px 16px;border-radius:9px;margin-top:16px}
+#tiles,.columns,#charts {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+#tiles,.panel {margin-top:18px}
+.panel,article {background:var(--panel);border:1px solid var(--line);border-radius:13px;padding:20px;min-width:0}
+article {position:relative;overflow:hidden;padding:17px 20px}
+article strong {font-size:26px;display:block;letter-spacing:-.04em;margin:4px 0}
+article canvas {position:absolute;right:5%;width:36%;height:42px;top:30px}
+article.risk {border-color:var(--red)}
+.risk strong,.risk h3 {color:var(--red)}
+.columns,#charts {grid-template-columns:repeat(2,minmax(0,1fr))}
+#charts {margin:18px 0 8px;gap:20px}
+figure {margin:0;min-width:0}
+figure canvas {width:100%;height:116px;display:block}
+figcaption {display:flex;justify-content:space-between;color:var(--muted);font-size:13px}
+button,input {color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:7px;font:inherit;padding:6px 12px}
+button {cursor:pointer;margin-left:3px}
+button:hover,button.active {color:var(--blue);border-color:currentColor}
+input {width:min(210px,100%)}
+.field {padding:10px 0;border-top:1px solid var(--line);margin-top:5px;overflow-wrap:anywhere;align-items:baseline}
+.field b {font-weight:550;min-width:0;max-width:100%}
+.field span {flex:1;min-width:90px;text-align:right;overflow-wrap:anywhere}
+.scroll {max-height:320px;overflow:auto}
+.panel>div:not(.row),.panel>h2+div {margin-top:14px}
+details {padding:8px 0;border-top:1px solid var(--line)}
+summary {cursor:pointer}
+summary span {float:right}
+code {display:block;white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;color:var(--muted)}
+#strip {display:flex;height:17px;border-radius:5px;overflow:hidden;background:var(--line)}
+.up {background:var(--green)} .down {background:var(--red)} .paused {background:var(--muted)}
+.legend {justify-content:flex-start}
+footer {padding:24px 0 40px}
+@media(max-width:850px){
+  #tiles {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .columns {display:block}
+}
+@media(max-width:610px){
+  .wrap {width:92%}
+  .title {margin-top:18px;gap:7px}
+  #summary {gap:5px 13px;font-size:13px}
+  #tiles {gap:9px}
+  article,.panel {padding:13px}
+  article strong {font-size:22px}
+  article canvas {position:static;width:100%;height:27px;display:block;margin:5px 0}
+  article small {font-size:11px;display:block}
+  article:last-child {grid-column:1/-1}
+  #charts {grid-template-columns:1fr}
+  button {padding:6px 9px}
+  summary {font-size:12px}
+  summary span {font-size:11px}
+  .field {font-size:12px;gap:5px}
+  .field span {font-size:12px}
+}
