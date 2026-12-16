@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import patch
 from sysmon.store import aggregate, FIELDS, Store, uptime
 
 
@@ -25,3 +26,11 @@ class Storage(unittest.TestCase):
         points = db.history('24h')
         self.assertLessEqual(len(points),900)
         self.assertEqual(max(p['cpu_max'] for p in points),1439)
+
+    def test_new_minute_before_next_tick_is_not_downtime(self):
+        db = Store(':memory:')
+        self.addCleanup(db.db.close)
+        db.ring.append({'ts':119})
+        db.batch.append(db.ring[-1])
+        with patch('sysmon.store.time.time',return_value=121):
+            self.assertEqual(db.summary()['24h'],100)

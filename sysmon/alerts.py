@@ -1,5 +1,4 @@
 import logging
-import time
 import urllib.request
 from pathlib import Path
 from typing import NamedTuple
@@ -57,7 +56,9 @@ class Alerts:
         for rule in self.rules:
             key = rule.id
             active, detail = rule.check(state)
-            if active and key not in self.firing:
+            if active and key in self.firing:
+                self.firing[key]['detail'] = detail
+            elif active:
                 since = self.pending.setdefault(key,now)
                 if now-since >= rule.for_seconds:
                     del self.pending[key]

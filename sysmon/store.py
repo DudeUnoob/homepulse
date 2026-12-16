@@ -1,7 +1,6 @@
 import sqlite3
 import time
 from collections import deque
-from pathlib import Path
 from statistics import fmean
 
 FIELDS = 'cpu_avg cpu_max mem_used_avg swap_used_avg load1 root_free c_free net_rx_bps net_tx_bps disk_r_bps disk_w_bps'.split()
@@ -116,7 +115,7 @@ class Store:
         if self.batch and (not rows or rows[-1]!=minute(self.batch[0]['ts'])):
             rows.append(minute(self.batch[0]['ts']))
         events = self.db.execute('SELECT ts,kind FROM events ORDER BY ts')
-        result = uptime(rows, events, time.time())
+        result = uptime(rows, events, self.ring[-1]["ts"] if self.ring else time.time())
         result['monitor_s'] = time.time()-self.started
         return result
 

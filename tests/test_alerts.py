@@ -27,3 +27,9 @@ class Rules(unittest.TestCase):
             self.assertEqual(req.headers['Priority'],priority)
             self.assertIn('Disk',req.headers['Title'])
             self.assertIn('Tags',req.headers)
+
+    def test_current_detail_without_duplicate_notifications(self):
+        a = Alerts([Rule('low','Low',lambda x:(True,x),0)])
+        a.evaluate('9% free',0)
+        self.assertEqual(a.evaluate('8% free',1),[])
+        self.assertEqual(a.firing['low']['detail'],'8% free')
