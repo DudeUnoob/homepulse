@@ -1,5 +1,5 @@
 import unittest
-from sysmon.store import aggregate, FIELDS, uptime
+from sysmon.store import aggregate, FIELDS, Store, uptime
 
 
 class Storage(unittest.TestCase):
@@ -14,3 +14,14 @@ class Storage(unittest.TestCase):
 
     def test_window(self):
         self.assertEqual(uptime([0,86400], [],86400)['24h'],100/1440)
+
+    def test_disk_history_is_bounded_and_preserves_peaks(self):
+        db = Store(':memory:')
+        self.addCleanup(db.db.close)
+        end = int(db.started)//60*60
+        with db.db:
+            db.db.executemany('INSERT INTO minutes VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
+                ((end-i*60, *([i]*len(FIELDS))) for i in range(1440)))
+        points = db.history('24h')
+        self.assertLessEqual(len(points),900)
+        self.assertEqual(max(p['cpu_max'] for p in points),1439)
