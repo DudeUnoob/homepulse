@@ -51,6 +51,12 @@ class Alerts:
         self.pending = {}
         self.firing = {}
 
+    def restore(self, open_):
+        for rule in self.rules:
+            if rule.title in open_ and rule.id not in ('oom','back_online'):
+                since, detail = open_[rule.title]
+                self.firing[rule.id] = dict(id=rule.id,title=rule.title,detail=detail,since=since,severity=rule.severity)
+
     def evaluate(self, state, now):
         changes = []
         for rule in self.rules:

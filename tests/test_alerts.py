@@ -33,3 +33,17 @@ class Rules(unittest.TestCase):
         a.evaluate('9% free',0)
         self.assertEqual(a.evaluate('8% free',1),[])
         self.assertEqual(a.firing['low']['detail'],'8% free')
+
+    def test_restart_keeps_firing_alerts_quiet_until_they_resolve(self):
+        import tempfile
+        from pathlib import Path
+        from sysmon.store import Store
+        path = Path(tempfile.mkdtemp())/'db'
+        rule = Rule('low','Low',lambda x:(x,'9% free'),0)
+        first = Store(path)
+        for kind, item in Alerts([rule]).evaluate(True,0):
+            first.event(kind,item['title']+' · '+item['detail'])
+        again = Alerts([rule])
+        again.restore(Store(path).firing())
+        self.assertEqual(again.evaluate(True,1),[])
+        self.assertEqual([k for k,_ in again.evaluate(False,2)],['alert_resolve'])

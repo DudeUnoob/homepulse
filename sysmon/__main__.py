@@ -23,6 +23,7 @@ class Monitor:
         self.clients = set()
         self.errors = deque(maxlen=200)
         self.alerts = Alerts()
+        self.alerts.restore(self.store.firing())
         self.notifications = queue.Queue()
         self.sample = {}
         self.disks = []

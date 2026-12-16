@@ -4,7 +4,7 @@ from collections import deque
 from statistics import fmean
 
 FIELDS = 'cpu_avg cpu_max mem_used_avg swap_used_avg load1 root_free c_free net_rx_bps net_tx_bps disk_r_bps disk_w_bps'.split()
-RANGES = {'24h':86400, '7d':604800, '30d':2592000}
+RANGES = {'1h':3600, '24h':86400, '7d':604800, '30d':2592000}
 
 
 def minute(ts):
@@ -65,7 +65,7 @@ class Store:
             CREATE TABLE IF NOT EXISTS events(ts REAL, kind TEXT, detail TEXT);
             CREATE INDEX IF NOT EXISTS event_time ON events(ts);
         """)
-        self.ring = deque(maxlen=900)
+        self.ring = deque(maxlen=3600)
         self.batch = []
         self.prune_at = 0
         self.started = time.time()
@@ -84,7 +84,7 @@ class Store:
             self.flush()
         self.batch.append(row)
         self.ring.append(row)
-        while self.ring[0]['ts'] < row['ts']-900:
+        while self.ring[0]['ts'] < row['ts']-RANGES['1h']:
             self.ring.popleft()
 
     def flush(self):
@@ -100,15 +100,24 @@ class Store:
         self.batch.clear()
 
     def history(self, name):
-        if name == '1h':
-            return list(self.ring)
         seconds = RANGES[name]
-        width = seconds//900
         start = time.time()-seconds
+        rows = list(self.ring) if name == '1h' else self.db.execute('SELECT * FROM minutes WHERE ts>=? ORDER BY ts',(start,))
+        width = seconds/900
         buckets = {}
-        for row in self.db.execute('SELECT * FROM minutes WHERE ts>=? ORDER BY ts',(start,)):
+        for row in rows:
             buckets.setdefault(int((row['ts']-start)/width),[]).append(row)
         return [aggregate(group,group[0]['ts']) for group in buckets.values()]
+
+    def firing(self):
+        open_ = {}
+        for ts, kind, detail in self.db.execute("SELECT ts,kind,detail FROM events WHERE kind LIKE 'alert_%' ORDER BY ts"):
+            title, _, text = detail.partition(' · ')
+            if kind == 'alert_fire':
+                open_[title] = (ts, text)
+            else:
+                open_.pop(title, None)
+        return open_
 
     def summary(self):
         rows = [r[0] for r in self.db.execute('SELECT ts FROM minutes ORDER BY ts')]
