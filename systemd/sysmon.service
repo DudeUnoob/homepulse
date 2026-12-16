@@ -1,0 +1,17 @@
+[Unit]
+Description=Private WSL health monitor
+
+[Service]
+Type=simple
+WorkingDirectory=@ROOT@
+ExecStart=/usr/bin/python3 -m sysmon
+Restart=on-failure
+RestartSec=3
+CPUQuota=5%
+MemoryMax=150M
+Nice=19
+IOSchedulingClass=idle
+UMask=0077
+
+[Install]
+WantedBy=default.target
