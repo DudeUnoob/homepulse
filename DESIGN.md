@@ -67,14 +67,28 @@ Snapshot (slow) {procs_top_cpu[10], procs_top_mem[10] (pid, name, user, cpu_pct,
 
 "Viewer connected" = at least one open SSE stream. CPU% and rates are deltas between consecutive reads, so keep prior counters per collector.
 
-## Storage
+## Storage (v2: tiered, bounded)
 
-SQLite at `~/.local/share/sysmon/sysmon.db`, WAL mode.
+SQLite at `~/.local/share/sysmon/sysmon.db`, WAL mode with `PRAGMA journal_size_limit = 1048576`.
+Target steady state: about 0.5 MB in total, flat, whatever the uptime.
 
-- Live 1 s samples: in-memory ring buffer only (last 15 min). Never written to disk per second.
-- `minutes(ts INTEGER PRIMARY KEY, cpu_avg, cpu_max, mem_used_avg, swap_used_avg, load1, root_free, c_free, net_rx_bps, net_tx_bps, disk_r_bps, disk_w_bps)`: one row per minute, aggregated from samples in that minute. Retain 30 days; prune hourly.
-- `events(ts, kind, detail)`: kinds `start`, `stop` (graceful SIGTERM), `alert_fire`, `alert_resolve`, `oom`.
-- `alerts` history comes from `events`.
+- Live samples: in-memory ring buffer only (last 1 h). Never written to disk per sample.
+- `minutes(ts INTEGER PRIMARY KEY, <FIELDS>)`: one row per minute. **Kept 48 h** (24h view plus its previous period).
+- `hours(ts INTEGER PRIMARY KEY, <FIELDS>, up_min, down_min, paused_min)`: one row per complete hour, rolled up from
+  `minutes` (means; `cpu_max` is the max of maxes). `up_min` = minute rows in the hour; each missing minute is
+  `paused` if the last `start`/`stop` event before it is `stop`, else `down`; minutes before the first-ever sample count
+  as neither. **Kept 60 days** (30d view plus its previous period).
+- Rollup is idempotent and catches up: on every minute flush and at startup, every complete hour after the newest
+  `hours` row (bounded to 60 days back) is computed from what exists and written with `INSERT OR REPLACE`.
+  A laptop that was off for two days gets its hours filled as down/paused on the next start.
+- Pruning runs hourly after rollup and only deletes minutes whose hour is already in `hours`; then
+  `PRAGMA wal_checkpoint(TRUNCATE)`.
+- `events(ts, kind, detail)`: kinds `start`, `stop`, `alert_fire`, `alert_resolve`, `oom`. **Kept 30 days.**
+- `open_alerts(id PRIMARY KEY, title, detail, since)`: the firing set, written on fire and deleted on resolve, so it
+  survives restarts and events pruning (an alert firing for 40 days must not re-notify after a restart).
+- History reads: `1h` from the ring; `24h` from `minutes`; `7d` and `30d` from `hours` plus the current partial hour
+  rolled from `minutes`. `period=previous` reads the window before, from the same tier.
+- Uptime summary reads only the 48 h of minutes plus `hours`; nothing scans a whole table per request.
 
 ## Uptime model
 
@@ -85,17 +99,20 @@ Also show current monitor uptime, WSL VM uptime (`/proc/uptime`), and a 7-day st
 
 ## Alerts
 
-Rules are a table: `Rule(id, title, check(state) -> (bool, detail), for_seconds, severity)`. Each rule has a tiny state machine
-**ok → pending → firing → ok**. A rule only enters **firing** after the condition has held `for_seconds`, and moves straight to **ok** when it clears. Notify on
-entering firing and on returning to ok. One-shot rules (`oom`, `back_online`) fire and resolve in the same evaluation.
+Rules are a table: `Rule(id, title, check(state) -> (bool, detail), for_seconds, clear(state) -> bool, clear_seconds, severity)`.
+State machine per rule: **ok → pending → firing → clearing → ok**. Enter firing after the condition holds `for_seconds`.
+Hysteresis: a firing rule only starts clearing when `clear(state)` is true (a stricter threshold than the fire one), and only
+resolves after that has held `clear_seconds` (default 600). If the fire condition returns while clearing, it goes straight
+back to firing with no event and no notification. Events and notifications happen only on entering firing and on resolving.
+One-shot rules (`oom`, `back_online`) fire and resolve in the same evaluation.
 
 | id | condition | for |
 |---|---|---|
-| c_drive_low | Windows C: free < 10% | 0 |
-| root_low | Linux / free < 10% | 0 |
-| mem_high | available < 10% of total | 300 s |
-| swap_high | swap used > 80% | 300 s |
-| cpu_high | cpu total > 95% | 600 s |
+| c_drive_low | Windows C: free < 10% (clears at ≥ 11%) | 0 |
+| root_low | Linux / free < 10% (clears at ≥ 11%) | 0 |
+| mem_high | available < 10% of total (clears at > 12%) | 300 s |
+| swap_high | swap used > 80% (clears at < 75%) | 300 s |
+| cpu_high | cpu total > 95% (clears at < 90%) | 600 s |
 | failed_units | any failed system or user unit | 60 s |
 | watched_down | a watched process not running | 60 s |
 | oom | `/proc/vmstat` `oom_kill` increased | one-shot |
