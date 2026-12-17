@@ -98,6 +98,8 @@ class Alerts:
             key = item['id']
             if key in rules and key not in ONE_SHOT:
                 members = frozenset(item['detail'].split(', ')) if not rules[key].clear else frozenset()
+                if key=='failed_units':
+                    members = frozenset(m if ':' in m else 'system:'+m for m in members)
                 self.status[key] = Status('firing',item['since'],dict(item,severity=rules[key].severity,phase='firing'),members)
 
     def evaluate(self, state, now):

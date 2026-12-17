@@ -125,6 +125,7 @@ class Store:
             self._migrate_alerts()
         self.ring = deque(maxlen=3600)
         self.batch = []
+        self.retry_at = 0
         self.prune_at = None
         self.started = time.time()
         last = self.db.execute('SELECT max(ts) FROM minutes').fetchone()[0]
@@ -147,8 +148,12 @@ class Store:
         self.ring.append(dict(row,interval=sample.get('interval',1)))
         while self.ring[0]['ts'] < row['ts']-RANGES['1h']:
             self.ring.popleft()
-        if minute(row['ts']) != minute(self.batch[0]['ts']):
-            self.flush(keep=minute(row['ts']))
+        if minute(row['ts']) != minute(self.batch[0]['ts']) and time.monotonic() >= self.retry_at:
+            try:
+                self.flush(keep=minute(row['ts']))
+            except Exception:
+                self.retry_at = time.monotonic()+60
+                raise
 
     def _pending(self):
         groups = {}
@@ -184,13 +189,7 @@ class Store:
         for ts in range(start,hour,HOUR):
             self._write_hour(ts,first)
 
-    def flush(self, *, compact=False, keep=None):
-        now = int(time.time())
-        hour = now//HOUR*HOUR
-        prune = self.prune_at is None or hour >= self.prune_at
-        groups = self._pending()
-        current = groups.pop(keep,[])
-        cutoff = max(hour,(self.prune_at or 0)-HOUR)-2*DAY
+    def _write(self, groups, cutoff, hour, prune, now):
         with self.db:
             for stamp, samples in groups.items():
                 if stamp < cutoff:
@@ -209,6 +208,19 @@ class Store:
                     (SELECT 1 FROM hours WHERE hours.ts=minutes.ts-minutes.ts%3600)""",(hour-2*DAY,))
                 self.db.execute('DELETE FROM hours WHERE ts<?',(hour-60*DAY,))
                 self.db.execute('DELETE FROM events WHERE ts<?',(now-30*DAY,))
+
+    def flush(self, *, compact=False, keep=None):
+        now = int(time.time())
+        hour = now//HOUR*HOUR
+        prune = self.prune_at is None or hour >= self.prune_at
+        groups = self._pending()
+        current = groups.pop(keep,[])
+        cutoff = max(hour,(self.prune_at or 0)-HOUR)-2*DAY
+        try:
+            self._write(groups,cutoff,hour,prune,now)
+        except Exception:
+            self.batch = [aggregate(rows,stamp) for stamp,rows in sorted(groups.items()) if stamp >= cutoff]+current
+            raise
         self.batch = current
         if prune:
             if compact and self.db.execute('PRAGMA freelist_count').fetchone()[0] > 0:

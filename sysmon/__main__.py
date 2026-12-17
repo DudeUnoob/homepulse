@@ -34,7 +34,10 @@ class Monitor:
         self.started = time.monotonic()
         self.last_success = {}
         self.snapshots = {}
-        self.oom = oom_count()
+        try:
+            self.oom = oom_count()
+        except OSError:
+            self.oom = 0
         self.ready = threading.Event()
 
     def send(self):
@@ -78,8 +81,8 @@ class Monitor:
             logging.exception('Storage failure')
             self.errors.append(dict(ts=time.time(),unit='sysmon',message=message))
 
-    def persist(self):
-        for _ in range(min(50,len(self.unsaved))):
+    def persist(self, limit=50):
+        for _ in range(min(limit,len(self.unsaved))):
             kind,item,ts = self.unsaved[0]
             try:
                 self.store.alert(kind,item,ts)
@@ -101,7 +104,10 @@ class Monitor:
                     self.storage_error(error)
                 self.broadcast('sample',self.sample)
                 self.ready.set()
-                count = oom_count()
+                try:
+                    count = oom_count()
+                except OSError:
+                    count = self.oom
                 oom = count > self.oom
                 self.oom = count
                 state = dict(data,oom=oom,gap=self.store.gap)
@@ -150,9 +156,15 @@ def main():
     threading.Thread(target=http.serve_forever,daemon=True).start()
     stop.wait()
     with app.lock:
-        app.persist()
-        app.store.flush()
-        app.store.event('stop')
+        app.persist(limit=len(app.unsaved))
+        try:
+            app.store.flush()
+        except Exception as error:
+            app.storage_error(error)
+        try:
+            app.store.event('stop')
+        except Exception as error:
+            app.storage_error(error)
 
 
 if __name__=='__main__':

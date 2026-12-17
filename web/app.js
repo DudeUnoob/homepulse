@@ -183,13 +183,9 @@ function connect() {
 
 function sample(e) {
   latestSample = JSON.parse(e.data)
-  const deadline = sampleDeadline()
-  const age = Math.max(0,Date.now()-latestSample.ts*1000)
-  connection(age<deadline)
-  if (age<deadline) {
-    clearTimeout(watchdog)
-    watchdog = setTimeout(connect,deadline-age)
-  }
+  connection(true)
+  clearTimeout(watchdog)
+  watchdog = setTimeout(connect,sampleDeadline())
   if (!state) return
   state.sample = latestSample
   if (!ready()) return

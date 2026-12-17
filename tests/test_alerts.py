@@ -222,3 +222,21 @@ class Rules(unittest.TestCase):
             for kind,item in events:
                 store.alert(kind,item)
                 self.assertEqual(store.open_alerts(),[])
+
+
+class FinalPass(unittest.TestCase):
+    def test_oom_read_failure_keeps_rules_running(self):
+        from sysmon.__main__ import Monitor
+        from sysmon.collect import Fast
+        app = Monitor({'notifications': False},':memory:')
+        self.addCleanup(app.store.db.close)
+        app.alerts = Alerts([Rule('hot','Hot',lambda s:(True,'hot'),0)])
+        with patch('sysmon.__main__.oom_count',side_effect=OSError('gone')):
+            app.publish('sample',Fast()())
+        self.assertIn('hot',app.alerts.firing)
+
+    def test_legacy_unit_names_restore_with_scope(self):
+        a = Alerts([r for r in RULES if r.id=='failed_units'])
+        a.restore([dict(id='failed_units',title='Failed units',detail='x.service',since=0)])
+        state = dict(failed_units=dict(system=['x.service'],user=[]))
+        self.assertEqual(a.evaluate(state,1),[])

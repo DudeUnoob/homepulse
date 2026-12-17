@@ -39,9 +39,10 @@ class Storage(unittest.TestCase):
 class HourlyStorage(unittest.TestCase):
     def setUp(self):
         self.now = 0
-        clock = patch('sysmon.store.time.time',new=lambda: self.now)
-        clock.start()
-        self.addCleanup(clock.stop)
+        for name in ('time','monotonic'):
+            clock = patch('sysmon.store.time.'+name,new=lambda: self.now)
+            clock.start()
+            self.addCleanup(clock.stop)
         self.store = Store(':memory:')
         self.db = self.store.db
         self.addCleanup(self.db.close)
@@ -63,6 +64,25 @@ class HourlyStorage(unittest.TestCase):
         self.store.flush()
         self.assertEqual([tuple(r) for r in self.db.execute('SELECT ts,cpu_avg FROM minutes ORDER BY ts')],
                          [(0,10),(60,60),(120,70)])
+
+    def test_failed_flushes_keep_a_bounded_backlog(self):
+        failures = 0
+        def fail(*args, **kwargs):
+            nonlocal failures
+            failures += 1
+            raise OSError('disk full')
+        with patch.object(self.store,'_write',side_effect=fail):
+            for self.now in range(0,3*3600):
+                try:
+                    self.store.add(self.sample(self.now))
+                except OSError:
+                    pass
+        self.assertLessEqual(len(self.store.batch),3*60+60)
+        self.assertLessEqual(failures,3*60+1)
+        self.now += 1
+        self.store.add(self.sample(self.now))
+        self.store.flush()
+        self.assertEqual(self.db.execute('SELECT count(*) FROM minutes').fetchone()[0],3*60+1)
 
     def test_archived_hour_discards_late_minute(self):
         self.db.executemany('INSERT INTO minutes(ts,cpu_avg) VALUES(?,20)',[(0,),(60,)])
