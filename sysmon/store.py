@@ -141,12 +141,20 @@ class Store:
 
     def add(self, sample):
         row = point(sample)
-        if self.batch and minute(row['ts']) != minute(self.batch[0]['ts']):
-            self.flush()
         self.batch.append(row)
+        if self.ring and row['ts'] < self.ring[-1]['ts']-5:
+            self.ring.clear()
         self.ring.append(dict(row,interval=sample.get('interval',1)))
         while self.ring[0]['ts'] < row['ts']-RANGES['1h']:
             self.ring.popleft()
+        if minute(row['ts']) != minute(self.batch[0]['ts']):
+            self.flush(keep=minute(row['ts']))
+
+    def _pending(self):
+        groups = {}
+        for row in self.batch:
+            groups.setdefault(minute(row['ts']),[]).append(row)
+        return groups
 
     def _lifecycle(self, start, end):
         previous = self.db.execute("""SELECT ts,kind FROM events WHERE kind IN ('start','stop')
@@ -176,15 +184,20 @@ class Store:
         for ts in range(start,hour,HOUR):
             self._write_hour(ts,first)
 
-    def flush(self, *, compact=False):
+    def flush(self, *, compact=False, keep=None):
         now = int(time.time())
         hour = now//HOUR*HOUR
         prune = self.prune_at is None or hour >= self.prune_at
+        groups = self._pending()
+        current = groups.pop(keep,[])
+        cutoff = max(hour,(self.prune_at or 0)-HOUR)-2*DAY
         with self.db:
-            if self.batch:
-                row = aggregate(self.batch,minute(self.batch[0]['ts']))
+            for stamp, samples in groups.items():
+                if stamp < cutoff:
+                    continue
+                row = aggregate(samples,stamp)
                 self.db.execute('INSERT OR REPLACE INTO minutes VALUES('+','.join('?' for _ in row)+')',tuple(row.values()))
-                ts = row['ts']//HOUR*HOUR
+                ts = stamp//HOUR*HOUR
                 old = self.db.execute('SELECT up_min+down_min+paused_min FROM hours WHERE ts=?',(ts,)).fetchone()
                 if old:
                     first = min(row['ts'], ts+HOUR-60*old[0])
@@ -196,7 +209,7 @@ class Store:
                     (SELECT 1 FROM hours WHERE hours.ts=minutes.ts-minutes.ts%3600)""",(hour-2*DAY,))
                 self.db.execute('DELETE FROM hours WHERE ts<?',(hour-60*DAY,))
                 self.db.execute('DELETE FROM events WHERE ts<?',(now-30*DAY,))
-        self.batch.clear()
+        self.batch = current
         if prune:
             if compact and self.db.execute('PRAGMA freelist_count').fetchone()[0] > 0:
                 self.db.execute('VACUUM')
@@ -210,19 +223,18 @@ class Store:
         if name in ('7d','30d'):
             end = int(now)//HOUR*HOUR-shift
             start = end-seconds
-            rows = self.db.execute(f"""SELECT ts,{','.join(FIELDS)} FROM hours
+            rows = self.db.execute(f"""SELECT ts,{','.join(FIELDS)},up_min AS minutes FROM hours
                 WHERE ts>=? AND ts<? AND up_min>0 ORDER BY ts""",(start,end))
             points = [dict(row,ts=row['ts']+shift) for row in rows]
             if not previous:
                 hour = end
-                partial = self.db.execute('SELECT * FROM minutes WHERE ts>=? AND ts<=? ORDER BY ts',(hour,now)).fetchall()
-                if self.batch and hour <= self.batch[0]['ts'] <= now:
-                    ts = minute(self.batch[0]['ts'])
-                    if partial and partial[-1]['ts']==ts:
-                        partial.pop()
-                    partial.append(aggregate(self.batch,ts))
+                rows = self.db.execute('SELECT * FROM minutes WHERE ts>=? AND ts<=?',(hour,now))
+                partial = {r['ts']:r for r in rows}
+                for ts, samples in self._pending().items():
+                    if hour <= ts <= now:
+                        partial[ts] = aggregate(samples,ts)
                 if partial:
-                    points.append(aggregate(partial,hour))
+                    points.append(dict(aggregate(partial.values(),hour),minutes=len(partial)))
             return points
         if name == '1h' and not previous:
             rows = [r for r in self.ring if now-seconds <= r['ts'] <= now]
@@ -278,8 +290,7 @@ class Store:
         hours = self.db.execute("""SELECT ts,up_min,down_min,paused_min FROM hours
             WHERE ts>=? AND ts<? ORDER BY ts""",(int(now)//HOUR*HOUR-30*DAY,split)).fetchall()
         rows = {r[0] for r in self.db.execute('SELECT ts FROM minutes WHERE ts>=? AND ts<?',(split,end))}
-        if self.batch:
-            rows.add(minute(self.batch[0]['ts']))
+        rows.update(ts for ts in self._pending() if split <= ts < end)
         result = uptime(rows,self._lifecycle(split,end),now,hours)
         result['monitor_s'] = time.time()-self.started
         return result
