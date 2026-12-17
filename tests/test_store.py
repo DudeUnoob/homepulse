@@ -46,6 +46,39 @@ class HourlyStorage(unittest.TestCase):
         self.db = self.store.db
         self.addCleanup(self.db.close)
 
+    def sample(self, ts, value=10):
+        return dict(ts=ts,cpu=dict(total=value),mem=dict(used=1,swap_used=0),
+                    load=[1],disks=[],net=[],diskio=[])
+
+    def test_failed_flush_retries_each_minute_without_downtime(self):
+        self.store.add(self.sample(0))
+        with patch.object(self.store,'flush',side_effect=OSError('full')):
+            for self.now in (60,120):
+                with self.assertRaises(OSError):
+                    self.store.add(self.sample(self.now,self.now))
+        self.assertEqual([p['ts'] for p in self.store.history('1h')],[0,60,120])
+        self.assertEqual(self.store.summary()['24h'],100)
+        self.now = 121
+        self.store.add(self.sample(121,20))
+        self.store.flush()
+        self.assertEqual([tuple(r) for r in self.db.execute('SELECT ts,cpu_avg FROM minutes ORDER BY ts')],
+                         [(0,10),(60,60),(120,70)])
+
+    def test_archived_hour_discards_late_minute(self):
+        self.db.executemany('INSERT INTO minutes(ts,cpu_avg) VALUES(?,20)',[(0,),(60,)])
+        self.now = 51*3600
+        self.store.flush()
+        self.store.add(self.sample(120,90))
+        self.store.flush()
+        self.assertEqual(tuple(self.db.execute('SELECT cpu_avg,up_min FROM hours WHERE ts=0').fetchone()),(20,2))
+        self.assertEqual(self.db.execute('SELECT count(*) FROM minutes').fetchone()[0],0)
+
+    def test_clock_rewind_starts_new_ring(self):
+        for ts in (40,35,29):
+            self.store.add(self.sample(ts))
+        self.now = 60
+        self.assertEqual([p['ts'] for p in self.store.history('1h')],[29])
+
     def test_rollup_ignores_before_first_sample_and_tracks_events_inside_gaps(self):
         from sysmon.store import rollup
         rows = [dict(ts=ts,**dict.fromkeys(FIELDS,value)) for ts,value in [(600,3),(660,5)]]
@@ -112,7 +145,8 @@ class HourlyStorage(unittest.TestCase):
             points = self.store.history(name)
             self.assertEqual([(p['cpu_avg'],p['cpu_max']) for p in points],expected)
             self.assertEqual(points[-1]['ts'],hour)
-            self.assertEqual(set(points[-1]),{'ts',*FIELDS})
+            self.assertEqual([p['minutes'] for p in points],[1]*(len(expected)-1)+[2])
+            self.assertEqual(set(points[-1]),{'ts','minutes',*FIELDS})
 
     def test_previous_month_shifts_only_preceding_hours(self):
         month = 30*86400
@@ -122,7 +156,8 @@ class HourlyStorage(unittest.TestCase):
         self.store.flush()
         previous = self.store.history('30d',previous=True)
         self.assertEqual([(p['ts'],p['cpu_avg']) for p in previous],[(month,1),(self.now-3600,2)])
-        self.assertEqual(set(previous[0]),{'ts',*FIELDS})
+        self.assertEqual([p['minutes'] for p in previous],[1,1])
+        self.assertEqual(set(previous[0]),{'ts','minutes',*FIELDS})
 
     def test_daily_minutes_and_uptime_across_tiers(self):
         import datetime
