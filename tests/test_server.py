@@ -11,10 +11,11 @@ from sysmon.server import server
 
 class Routes(unittest.TestCase):
     def setUp(self):
-        self.app = Monitor({'notifications': False}, ':memory:')
+        self.app = Monitor({'notifications': False,'allowed_hosts':['proxy.test']}, ':memory:')
         self.addCleanup(self.app.store.db.close)
         self.app.publish('sample', Fast()())
-        listener = server(self.app, 0)
+        with patch('sysmon.server.subprocess.check_output',return_value=b'{"Self":{"DNSName":"laptop.tail.net."}}'):
+            listener = server(self.app, 0)
         self.addCleanup(listener.server_close)
         threading.Thread(target=listener.serve_forever, args=(.01,), daemon=True).start()
         self.addCleanup(listener.shutdown)
@@ -69,3 +70,38 @@ class Routes(unittest.TestCase):
     def test_no_remote_start(self):
         self.conn.request('POST', '/api/on')
         self.assertEqual(self.conn.getresponse().status, 404)
+
+    def test_allowed_hosts(self):
+        for host in ('localhost','127.0.0.1:8787','Laptop.Tail.Net','laptop.tail.net:8443','proxy.test'):
+            with self.subTest(host=host):
+                self.conn.request('GET','/api/state',headers={'Host':host})
+                response = self.conn.getresponse()
+                response.read()
+                self.assertEqual(response.status,200)
+
+    @patch('sysmon.server.subprocess.run')
+    def test_disallowed_hosts_never_stop_monitor(self, run):
+        for method,path in [('GET','/api/state'),('GET','/'),('POST','/api/off')]:
+            for host in ('evil.example','localhost@evil.example','localhost:80@evil.example','laptop.tail.net.evil',''):
+                with self.subTest(method=method,host=host):
+                    self.conn.request(method,path,headers={'Host':host,'X-Sysmon-Action':'off'})
+                    response = self.conn.getresponse()
+                    self.assertEqual((response.status,response.read()),(421,b''))
+        run.assert_not_called()
+
+    def test_allowed_post(self):
+        called = threading.Event()
+        with patch('sysmon.server.subprocess.run',side_effect=lambda *a,**kw: called.set()):
+            self.conn.request('POST','/api/off',headers={'Host':'laptop.tail.net:8443','X-Sysmon-Action':'off'})
+            response = self.conn.getresponse()
+            response.read()
+            self.assertEqual(response.status,202)
+            self.assertTrue(called.wait(1))
+
+    def test_tailnet_discovery_failure(self):
+        import subprocess
+        for error in (FileNotFoundError(),subprocess.TimeoutExpired('tailscale',3),ValueError()):
+            with patch('sysmon.server.subprocess.check_output',side_effect=error):
+                listener = server(self.app,0)
+                self.addCleanup(listener.server_close)
+                self.assertEqual(listener.allowed_hosts,{'localhost','127.0.0.1','proxy.test'})

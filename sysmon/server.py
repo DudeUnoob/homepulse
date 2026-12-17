@@ -16,7 +16,30 @@ STATIC = {'/':('index.html','text/html'), '/app.js':('app.js','text/javascript')
 MIME = {'.js':'text/javascript', '.woff2':'font/woff2', '.png':'image/png', '.svg':'image/svg+xml'}
 
 
+def allowed_hosts(config):
+    hosts = {'localhost','127.0.0.1'}
+    hosts.update(host.lower() for host in config.get('allowed_hosts',[]))
+    try:
+        status = subprocess.check_output(['tailscale','status','--json'],timeout=3,stderr=subprocess.DEVNULL)
+        name = json.loads(status)['Self']['DNSName']
+        if isinstance(name,str) and name.rstrip('.'):
+            hosts.add(name.rstrip('.').lower())
+    except (OSError,subprocess.SubprocessError,ValueError,KeyError,TypeError):
+        pass
+    return hosts
+
+
 class Handler(BaseHTTPRequestHandler):
+    def parse_request(self):
+        if not super().parse_request():
+            return False
+        hosts = self.headers.get_all('Host',[])
+        host = re.fullmatch(r'([a-zA-Z0-9.-]+)(?::[0-9]+)?',hosts[0]) if len(hosts)==1 else None
+        if not host or host[1].lower() not in self.server.allowed_hosts:
+            self.reply(b'',code=421)
+            return False
+        return True
+
     def reply(self, data, mime='application/json', code=200):
         body = data if isinstance(data, bytes) else json.dumps(data).encode()
         self.send_response(code)
@@ -91,5 +114,6 @@ class Handler(BaseHTTPRequestHandler):
 
 def server(app, port):
     http = ThreadingHTTPServer(('127.0.0.1',port), Handler)
+    http.allowed_hosts = allowed_hosts(app.config)
     http.app = app
     return http
