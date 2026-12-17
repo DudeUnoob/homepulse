@@ -72,7 +72,7 @@ h1.skeleton {width:240px}
   #ranges button,#compare,button {min-height:44px}
   .health {padding:16px 0 8px}
   h1 {font-size:22px;gap:8px}
-  nav {gap:20px}
+  nav {gap:20px;margin:0 -16px;padding:0 16px;mask-image:linear-gradient(to right,transparent,#fff 16px,#fff calc(100% - 16px),transparent)}
   #view {gap:16px;padding-top:16px}
   .panel {padding:16px}
 }
@@ -91,13 +91,14 @@ h1.skeleton {width:240px}
 #metrics {grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-top:16px}
 .metric {display:grid;text-align:left;grid-template-columns:auto 1fr;align-items:baseline;gap:4px 12px;border-radius:10px;padding:16px;position:relative;min-width:0}
 .metric[aria-pressed=true] {border-color:var(--accent)}
-.metric[aria-pressed=true]::after {content:"";position:absolute;inset:-1px;border:1.5px solid var(--accent);border-radius:10px;pointer-events:none;outline:1px solid var(--accent);outline-offset:-2px}
+.metric[aria-pressed=true]::after {content:"";position:absolute;inset:0;border:1px solid var(--accent);border-radius:9px;pointer-events:none}
 .label,.metric canvas {grid-column:1/-1}
 .label {font-size:13px;display:flex;gap:4px;align-items:center;flex-wrap:wrap}
 .low {margin-left:auto}
 .metric strong {font-size:28px;font-weight:500;letter-spacing:-.04em;white-space:nowrap;line-height:1.3}
 .delta {white-space:nowrap}
 canvas {display:block;width:100%;min-width:0}
+.metric .tooltip {left:4px;right:4px;top:auto;bottom:36px;padding:8px;text-align:center}
 .metric canvas {height:28px;margin-top:4px}
 .plot,.strip {position:relative}
 .plot,.records {height:320px;margin:16px 0 8px}
@@ -151,13 +152,13 @@ tbody tr:last-child td {border:none}
   #metrics {gap:8px;margin-top:12px}
   .metric {grid-template-columns:minmax(0,1fr);padding:12px;gap:0}
   .metric canvas {height:20px}
+  .metric:nth-child(5) strong,.metric:nth-child(6) strong {font-size:clamp(22px,6.4vw,28px);line-height:36px}
   .plot,.records {height:220px}
   .chart-foot {gap:0}
   #days {gap:2px}
 }
 @media (max-width:380px) {
   .metric {padding:8px}
-  .metric strong {font-size:23px}
   .panel {padding:12px}
   .legend {gap:8px}
 }
@@ -179,7 +180,7 @@ tbody tr:last-child td {border:none}
 .processes td:nth-child(4),.processes td:nth-child(5) {white-space:nowrap}
 .processes .mono {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted)}
 .processes .expanded .mono,.detail .mono {white-space:pre-wrap;overflow-wrap:anywhere}
-.meter {position:absolute;left:0;bottom:1px;height:4px;background:var(--accent);border-radius:2px;opacity:.55}
+.meter {position:absolute;left:0;bottom:1px;max-width:calc(100% - 8px);height:4px;background:var(--accent);border-radius:2px;opacity:.55}
 .detail {display:none}
 .capacity {font-size:14px;color:var(--muted)}
 .capacity strong {font-size:24px;letter-spacing:-.03em;font-weight:500;color:var(--ink)}

@@ -68,7 +68,9 @@ export function overview(state) {
     const card = node('button',null,'metric')
     const label = node('span',metric.label,'label')
     if (i===6) label.append(node('span','! Low','low bad'))
-    card.append(label,node('strong'),node('span',null,'delta'),node('canvas'))
+    const tip = node('span',null,'tooltip')
+    tip.hidden = true
+    card.append(label,node('strong'),node('span',null,'delta'),tip,node('canvas'))
     card.onclick = () => { selected=i; draw() }
     $('metrics').append(card)
     return card
@@ -89,11 +91,9 @@ export function overview(state) {
   return (state,history,change) => {
     data = history
     const sample = state.sample
-    if (change!=='sample') {
-      if (['mount','state'].includes(change)) availability(state)
-      if (['mount','state','info'].includes(change)) watched(state)
-      if (['mount','history','resize'].includes(change)) draw()
-    }
+    if (['mount','state'].includes(change)) availability(state)
+    if (['mount','state','info'].includes(change)) watched(state)
+    if (['mount','history','resize'].includes(change)) draw()
     const row = point(sample)
     cards.forEach((card,i) => {
       const metric = items[i]

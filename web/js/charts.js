@@ -39,12 +39,29 @@ function line(ctx, points, ink, fill, dotted=false) {
 
 export function spark(canvas,rows,metric) {
   const ctx = canvasContext(canvas)
-  const values = rows.map(metric.get).filter(Number.isFinite)
+  const samples = rows.filter(r=>Number.isFinite(metric.get(r)))
+  const values = samples.map(metric.get)
   const low = Math.min(...values)
   const span = Math.max(...values)-low
   const path = values.map((v,i) => [2+(canvas.clientWidth-4)*i/Math.max(1,values.length-1),
     2+(canvas.clientHeight-4)*(span ? 1-(v-low)/span : .5)])
-  line(ctx,path,canvas.parentNode.ariaPressed==='true' ? 'accent' : 'prev')
+  const ink = canvas.parentNode.ariaPressed==='true' ? 'accent' : 'prev'
+  const tip = canvas.previousSibling
+  const draw = index => {
+    ctx.clearRect(0,0,canvas.clientWidth,canvas.clientHeight)
+    line(ctx,path,ink)
+    tip.hidden = index<0
+    if (index<0) return
+    ctx.fillStyle = color('muted')
+    ctx.fillRect(path[index][0],0,1,canvas.clientHeight)
+    tip.textContent = time(samples[index].ts,true)+' · '+metric.format(values[index])
+  }
+  canvas.onpointermove = e => {
+    const index = Math.round(e.offsetX/canvas.clientWidth*(samples.length-1))
+    draw(Math.min(samples.length-1,Math.max(0,index)))
+  }
+  canvas.onpointerleave = () => draw(-1)
+  draw(-1)
 }
 
 function nearest(rows,ts,key=p=>p.ts) {
@@ -76,6 +93,7 @@ export function chart(container) {
   const [canvas,tip,empty] = plot.children
   const [legend,toggle] = foot.children
   let metric, series, ticks, history, index = -1
+  const stamps = new Map()
   const stamp = ts => time(ts,history.range!=='1h',history.range==='1h')
   const value = (s,ts) => {
     const p = s.data[nearest(s.data,ts)]
@@ -91,7 +109,8 @@ export function chart(container) {
     const body = table.createTBody()
     for (const ts of ticks.toReversed()) {
       const row = body.insertRow()
-      row.insertCell().textContent = stamp(ts)
+      if (!stamps.has(ts)) stamps.set(ts,stamp(ts))
+      row.insertCell().textContent = stamps.get(ts)
       for (const s of series) row.insertCell().textContent = value(s,ts)
     }
     records.replaceChildren(table)
@@ -124,10 +143,14 @@ export function chart(container) {
       ctx.stroke()
       ctx.fillText(label,w,top)
     })
-    const date = ts => history.range==='1h' ? time(ts) : new Date(ts*1000).toLocaleDateString(undefined,{month:'short',day:'numeric'})
-    ctx.fillText(history.range==='24h'?time(ticks.at(-1),true):date(ticks.at(-1)),right,h+32)
+    const date = ts => {
+      if (history.range==='1h') return time(ts)
+      if (history.range==='24h') return time(ts,w>=360)
+      return new Date(ts*1000).toLocaleDateString(undefined,{month:'short',day:'numeric'})
+    }
+    ctx.fillText(date(ticks.at(-1)),right,h+32)
     ctx.textAlign = 'left'
-    if (ticks.length>1) ctx.fillText(history.range==='24h'?time(ticks[0],true):date(ticks[0]),0,h+32)
+    if (ticks.length>1) ctx.fillText(date(ticks[0]),0,h+32)
     if (metric.free) {
       ctx.strokeStyle = color('bad')
       ctx.lineWidth = 1.5
@@ -145,8 +168,10 @@ export function chart(container) {
     }
     if (metric.parts) {
       const ends = series.map(s=>y(s.data.at(-1).v))
+      const crowded = Math.abs(ends[0]-ends[1])<24
+      const center = Math.max(24,Math.min(h,(ends[0]+ends[1])/2))
       series.forEach(({label,ink},i) => {
-        const top = Math.max(12,Math.min(h+12,ends[i]+(Math.abs(ends[0]-ends[1])<26 ? (i ? 14 : -14) : 0)))
+        const top = crowded ? center+(i ? 12 : -12) : ends[i]
         const left = right-ctx.measureText(label).width-16
         ctx.fillStyle = color('surface')
         ctx.fillRect(left-4,top-10,right-left+4,20)
@@ -180,7 +205,7 @@ export function chart(container) {
     tip.hidden = true
     draw()
   }
-  canvas.onfocus = () => inspect(ticks.length-1)
+  canvas.onfocus = () => { if (ticks && index<0) inspect(ticks.length-1) }
   canvas.onblur = canvas.onpointerleave = () => inspect(-1)
   canvas.onkeydown = e => {
     if (e.key==='Escape') inspect(-1)
@@ -197,19 +222,31 @@ export function chart(container) {
 
   return (next,data) => {
     if (!data) return
-    if (metric!==next || history.range!==data.range) index = -1
+    if (metric!==next || history.range!==data.range) {
+      index = -1
+      stamps.clear()
+    }
+    if (stamps.size>2000) stamps.clear()
     metric = next
     history = data
     series = seriesFor(metric,history)
-    ticks = [...new Set(series.flatMap(s=>s.data.filter(p=>Number.isFinite(p.v)).map(p=>p.ts)))].sort((a,b)=>a-b)
+    const times = series.flatMap(s=>s.data.filter(p=>Number.isFinite(p.v)).map(p=>p.ts))
+    ticks = [...new Set(times)].sort((a,b)=>a-b)
     index = Math.min(index,ticks.length-1)
     if (index<0) tip.hidden = true
     canvas.setAttribute('aria-label',metric.label+'. Use arrow keys to explore.')
     empty.hidden = Boolean(ticks.length)
     empty.textContent = 'Collecting data — the '+history.range+' view fills in as minutes pass'
     canvas.hidden = toggle.hidden = !ticks.length
-    if (!ticks.length) { plot.hidden = false; records.hidden = true }
-    legend.replaceChildren(...series.map(s=>node('span',s.label,'key '+s.ink)))
+    if (!ticks.length) {
+      plot.hidden = false
+      records.hidden = true
+      toggle.textContent = 'View as table'
+    }
+    legend.replaceChildren(...series.map(s=>{
+      const label = s.ink==='prev' && !s.data.length ? s.label+' (no data)' : s.label
+      return node('span',label,'key '+s.ink)
+    }))
     if (plot.hidden) table()
     else draw()
   }

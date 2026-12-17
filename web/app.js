@@ -36,7 +36,7 @@ function navigate() {
   const active = links.find(a => a.hash === location.hash) || links[0]
   for (const link of links) link.removeAttribute('aria-current')
   active.setAttribute('aria-current','page')
-  active.scrollIntoView({block:'nearest',inline:'nearest'})
+  active.scrollIntoView({block:'nearest',inline:'center'})
   window.scrollTo(0,0)
   document.title = active.textContent+' · homepulse'
   page = active.hash.slice(1)
@@ -97,15 +97,19 @@ async function api(path) {
 }
 
 async function refresh() {
-  const first = !state
+  let next
   try {
-    state = await api('state')
+    next = await api('state')
   } catch {
     connection(false)
     return
   }
+  if (stopped) return
+  const first = !state
+  state = next
+  connection(events.readyState===EventSource.OPEN)
   health()
-  if (first) loadHistory()
+  if (first || !historyData) loadHistory()
   render(first ? 'mount' : 'state')
 }
 
@@ -126,8 +130,7 @@ events.addEventListener('sample',e => {
     rows.push(point(state.sample))
     while (rows[0].ts < state.sample.ts-3600) rows.shift()
     render('history')
-  }
-  render('sample')
+  } else render('sample')
 })
 events.addEventListener('snapshot',e => {
   if (!state) return
@@ -137,14 +140,18 @@ events.addEventListener('snapshot',e => {
 })
 events.addEventListener('alert',refresh)
 window.onresize = () => { if (state) render('resize') }
-matchMedia('(prefers-color-scheme:dark)').onchange = window.onresize
+const theme = matchMedia('(prefers-color-scheme:dark)')
+theme.onchange = window.onresize
 const stateTimer = setInterval(refresh,15000)
 const historyTimer = setInterval(loadHistory,60000)
 
+let stopped = false
 function stop() {
+  stopped = true
+  request++
   clearInterval(stateTimer)
   clearInterval(historyTimer)
   events.close()
-  window.onhashchange = window.onresize = null
+  window.onhashchange = window.onresize = theme.onchange = null
   document.body.replaceChildren(node('main','Monitor is off. Run sysmon on in a terminal to turn it back on.','wrap panel'))
 }
