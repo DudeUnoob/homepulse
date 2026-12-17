@@ -1,32 +1,6 @@
-# sysmon UI v2: design spec
+# homepulse dashboard
 
-Goal: turn the dashboard into an analytics-grade console in the spirit of Stripe's Payments analytics
-(reference: `.gstack/browse-reports/stripe/overview.png`): calm, neutral, exact. One question per view,
-metrics you can click to drive one big chart, and every number compared with the period before it.
-It is read mostly on a phone, often at a glance, so the first screen must answer "is the machine OK?".
-
-Constraints carried from DESIGN.md: no CDN or npm, stdlib-only backend, plain HTML/CSS/JS, the server
-footprint unchanged. Fonts are vendored at `web/fonts/geist.woff2` and `web/fonts/geist-mono.woff2`
-(variable weight, latin).
-
-## What we take from which reference
-
-- **Stripe analytics:** underline tabs, a "Key metrics" row of selectable metric cards (label, value,
-  delta vs previous period) where the selected card gets an accent border and drives the big chart below;
-  the chart draws the current period as a solid 2px line and the previous period as a dotted grey line;
-  y-axis labels on the right, 3-4 faint gridlines, x labels only at the ends; a small legend
-  ("This period", "Previous period"); generous white space; tabular figures.
-- **tasteskill (system layer only):** one system (one radius family, one card recipe, one button pair,
-  one hairline, one link look), spacing scale 4/8/12/16/24/32/48/64, interface 90-95% neutral with one
-  accent, near-black warm ink never #000, text 16px for reading and 13px minimum anywhere, labels 13px
-  weight 500 in sentence case (no tracked capitals), muted text at 4.5:1 or more, **never violet or
-  lavender** (so not Stripe's purple), hover answers (cards lift 2px, buttons step and press), nothing
-  fades in on scroll, everything rests under `prefers-reduced-motion`.
-  Not used: its marketing-site page plan (hero, one section per screen, photographs, moments) and its
-  gate, which check a company website, not an app console.
-- **dataviz skill:** colour assigned by job, status colours reserved and always paired with an icon and a
-  label, one axis per chart, 2px lines, crosshair + tooltip on every line chart, text in text inks, a
-  table view behind every chart, dark mode selected (its own steps), not flipped.
+Overview answers “Is my machine OK?” Each metric selects a chart that compares the current range with the previous one. The dashboard uses plain HTML, CSS and JavaScript. It loads Geist and Geist Mono from the local server.
 
 ## Tokens
 
@@ -55,7 +29,7 @@ Radius: 6 controls, 10 cards, 14 panels. Shadow: none; borders 1px --line. Selec
 
 Max width 1200, side gutter 24 desktop / 16 phone. Sticky top bar is the only sticky thing.
 
-**Top bar (56px):** left: logo mark + hostname `homelab` and, muted, `homepulse`. Right: the
+**Top bar (56px):** left: logo mark, configured display name or hostname, and a muted `homepulse`. Right: the
 live indicator (a 6px dot + "Live", or "Reconnecting…" in --warn), then the range control.
 
 **Range control:** segmented control `1h · 24h · 7d · 30d` and a "Compare" toggle (on by default) that
@@ -76,8 +50,8 @@ Under it, a quiet meta line: `Up 4h 25m · Monitor 1h 02m · Availability 99.8% 
 1. **Key metrics:** a grid of selectable metric cards (4 columns desktop, 2 on phone). Each card: label,
    value (28px), delta vs previous period average (e.g. `+2.4 pts` or `−12%`) coloured by good/bad for that
    metric with an arrow glyph, and a tiny sparkline of the current range at the bottom.
-   Cards: CPU, Memory, Swap, Load (1m), Network (rx+tx), Disk I/O (r+w), Windows C: free, Linux free.
-   C: shows a red `Low` badge while its alert fires. Clicking (or Enter/Space) selects; `aria-pressed`.
+   Cards: CPU, Memory, Swap, Load (1m), Network (rx+tx), Disk I/O (r+w), then free space for each monitored mount.
+   Each disk shows a red `Low` badge while its alert fires. Clicking (or Enter/Space) selects; `aria-pressed`.
 2. **Big chart** for the selected metric, 320px tall desktop, 220 phone: current solid --accent 2px line with a very soft area
    fill (accent at 8%), previous period dotted --prev aligned to the same x positions; right-side y labels,
    end x labels; crosshair + tooltip showing time, this value, previous value. For "free space" metrics draw a
@@ -87,7 +61,7 @@ Under it, a quiet meta line: `Up 4h 25m · Monitor 1h 02m · Availability 99.8% 
    day (up = --good, has down time = --bad proportion, paused = --line hatch, no data = empty outline), hover
    tooltip with the day's up/down/paused minutes, and the three percentages. **Watched services**: rows with
    status dot + word ("Running", "Stopped"), name, PID, "up 3h 20m".
-4. **Monitor cost** line at the bottom of Overview: "sysmon itself: 0.1% CPU · 18 MB".
+4. **Monitor cost** line at the bottom of Overview: "homepulse itself: 0.1% CPU · 18 MB".
 
 ### Processes
 Table: Process, PID, User, CPU %, Memory, Command. CPU % and Memory carry an inline 4px bar behind the number
@@ -96,7 +70,7 @@ line with a click-to-expand. Note "Updates every 3 s while you're watching". On 
 columns; tap a row to expand the rest.
 
 ### Storage
-Two capacity cards side by side: Windows C: and Linux. A thick (12px) bar with used/free, big "22.1 GiB free of 237.3 GiB",
+One capacity card per mount, two per row on desktop. A thick (12px) bar with used/free, big "22.1 GiB free of 237.3 GiB",
 the 10% alert marker on the bar, and a free-space history chart (with compare). Then a Disk I/O chart (read and write
 as two series: blue and orange, legend + direct labels) and a per-device table.
 
@@ -110,18 +84,11 @@ detail). Journal errors table: time, unit, message (mono), with a search filter 
 units by count). Failed units (system, user) and OOM count.
 
 ### System
-Key-value grid: hostname, OS, kernel, CPU model, cores, RAM, swap, boot time, WSL uptime, IPs, Tailscale IP,
+Key-value grid: hostname, OS, kernel, CPU model, cores, RAM, swap, boot time, system uptime, IPs, Tailscale IP,
 pending apt updates, logged-in sessions. Then a "Monitor" card: state, sampling now (1 s while viewing,
-10 s idle), own CPU and RAM, resource caps (5% CPU, 150 MB), data kept 30 days, and the **Turn off monitor**
+10 s idle), own CPU and RAM, resource caps (5% CPU, 150 MB), minute data kept for 48 hours and hourly data for 60 days, and the **Turn off monitor**
 button (secondary/danger outline, confirm dialog that says exactly what happens and that turning it back on needs
-`sysmon on` in a terminal).
-
-## Backend change (the only one)
-
-`GET /api/history?range=<r>&period=previous` returns the window immediately before the current one, with
-timestamps shifted forward by the range length so they align with the current series. For `1h` previous, read
-the `minutes` table (one point per minute). Add a test. Everything else in the API stays as is; serve
-`/fonts/*.woff2` as `font/woff2` with a long cache header.
+`homepulse on` in a terminal).
 
 ## Quality bar
 
