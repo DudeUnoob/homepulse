@@ -1,0 +1,51 @@
+import {percent} from './ui.js'
+
+const units = ['B','KiB','MiB','GiB','TiB']
+export function bytes(v,rate=false) {
+  const i = Math.max(0,Math.min(4,Math.floor(Math.log(v || 1)/Math.log(1024))))
+  const n = v/1024**i
+  return +n.toFixed(n>=100 || !i ? 0 : 1)+' '+units[i]+(rate?'/s':'')
+}
+export const rate = v => bytes(v,true)
+export const gib = v => (v/1024**3).toFixed(1)+' GiB'
+
+export function point(s) {
+  const sum = (rows,key) => rows.reduce((n,row)=>n+row[key],0)
+  return {ts:s.ts,cpu_avg:s.cpu.total,mem_used_avg:s.mem.used,swap_used_avg:s.mem.swap_used,load1:s.load[0],
+    c_free:s.disks.find(d=>d.mount==='/mnt/c')?.free,root_free:s.disks.find(d=>d.mount==='/')?.free,
+    net_rx_bps:sum(s.net,'rx_bps'),net_tx_bps:sum(s.net,'tx_bps'),
+    disk_r_bps:sum(s.diskio,'read_bps'),disk_w_bps:sum(s.diskio,'write_bps')}
+}
+
+function ratio(label,key,total,free=false) {
+  return {label,free,percent:true,get:r=>r[key]==null || !total ? null : r[key]*100/total,
+    format:percent,axis:(v,step)=>+v.toFixed(step>=1?1:3)+'%'}
+}
+
+function throughput(label,parts) {
+  return {label,parts,format:rate,axis:rate,get:r=>r[parts[0][1]]+r[parts[1][1]]}
+}
+export const network = throughput('Throughput',[['Receive','net_rx_bps'],['Send','net_tx_bps']])
+export const io = throughput('Disk I/O',[['Read','disk_r_bps'],['Write','disk_w_bps']])
+
+export function metrics({mem,disks}) {
+  const disk = mount => disks.find(d=>d.mount===mount)?.total
+  return [
+    ratio('CPU','cpu_avg',100),ratio('Memory','mem_used_avg',mem.total),ratio('Swap','swap_used_avg',mem.swap_total),
+    {label:'Load (1m)',get:r=>r.load1,format:v=>v.toFixed(2),axis:v=>String(+v.toFixed(3))},
+    {...network,label:'Network',parts:null},{...io,parts:null},
+    ratio('Windows C: free','c_free',disk('/mnt/c'),true),ratio('Linux free','root_free',disk('/'),true)
+  ]
+}
+
+export function delta(metric,now,previous) {
+  const values = previous.map(metric.get).filter(Number.isFinite)
+  if (!values.length || now==null) return ['—','']
+  const mean = values.reduce((a,b)=>a+b,0)/values.length
+  if (!metric.percent && !mean && now) return ['—','']
+  const diff = metric.percent ? now-mean : mean ? (now/mean-1)*100 : 0
+  const n = +Math.abs(diff).toFixed(1)
+  if (!n) return ['→ 0'+(metric.percent?' pts':'%'),'']
+  const good = metric.free ? diff>0 : diff<0
+  return [(diff>0?'↑ +':'↓ −')+n.toLocaleString(undefined,{notation:'compact'})+(metric.percent?' pts':'%'),good?'good':'bad']
+}

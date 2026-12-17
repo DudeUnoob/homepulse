@@ -1,0 +1,216 @@
+import {node,time} from './ui.js'
+
+const styles = getComputedStyle(document.documentElement)
+const color = name => styles.getPropertyValue('--'+name).trim()
+
+function canvasContext(canvas) {
+  const scale = window.devicePixelRatio
+  canvas.width = canvas.clientWidth*scale
+  canvas.height = canvas.clientHeight*scale
+  const ctx = canvas.getContext('2d')
+  ctx.scale(scale,scale)
+  ctx.lineJoin = ctx.lineCap = 'round'
+  ctx.font = '13px Geist, sans-serif'
+  ctx.textBaseline = 'middle'
+  return ctx
+}
+
+function line(ctx, points, ink, fill, dotted=false) {
+  ctx.strokeStyle = color(ink)
+  ctx.lineWidth = 2
+  ctx.setLineDash(dotted ? [1,5] : [])
+  ctx.beginPath()
+  for (const [x,y] of points) ctx.lineTo(x,y)
+  ctx.stroke()
+  if (fill && points.length) {
+    ctx.lineTo(points.at(-1)[0],fill)
+    ctx.lineTo(points[0][0],fill)
+    ctx.fillStyle = color(ink)+'14'
+    ctx.fill()
+  }
+  if (points.length===1) {
+    ctx.fillStyle = color(ink)
+    ctx.beginPath()
+    ctx.arc(...points[0],4,0,Math.PI*2)
+    ctx.fill()
+  }
+  ctx.setLineDash([])
+}
+
+export function spark(canvas,rows,metric) {
+  const ctx = canvasContext(canvas)
+  const values = rows.map(metric.get).filter(Number.isFinite)
+  const low = Math.min(...values)
+  const span = Math.max(...values)-low
+  const path = values.map((v,i) => [2+(canvas.clientWidth-4)*i/Math.max(1,values.length-1),
+    2+(canvas.clientHeight-4)*(span ? 1-(v-low)/span : .5)])
+  line(ctx,path,canvas.parentNode.ariaPressed==='true' ? 'accent' : 'prev')
+}
+
+function nearest(rows,ts,key=p=>p.ts) {
+  let lo=0, hi=rows.length-1
+  while (lo<hi) {
+    const mid = (lo+hi)>>1
+    if (key(rows[mid]) < ts) lo=mid+1
+    else hi=mid
+  }
+  return lo && ts-key(rows[lo-1]) < key(rows[lo])-ts ? lo-1 : lo
+}
+
+function seriesFor(metric,history) {
+  if (metric.parts) return metric.parts.map(([label,key],i) => ({
+    label, ink:i?'orange':'accent', data:history.current.map(r => ({ts:r.ts,v:r[key]}))
+  }))
+  const series = [{label:'This period',ink:'accent',data:history.current.map(r => ({ts:r.ts,v:metric.get(r)}))}]
+  if (history.compare) series.push({label:'Previous period',ink:'prev',data:history.previous.map(r => ({ts:r.ts,v:metric.get(r)}))})
+  return series
+}
+
+export function chart(container) {
+  container.innerHTML = `
+    <div class="plot"><canvas tabindex="0"></canvas><div class="tooltip" role="status" hidden></div>
+      <div class="empty" hidden></div></div>
+    <div class="records" hidden></div>
+    <div class="chart-foot"><div class="legend"></div><button class="link">View as table</button></div>`
+  const [plot,records,foot] = container.children
+  const [canvas,tip,empty] = plot.children
+  const [legend,toggle] = foot.children
+  let metric, series, ticks, history, index = -1
+  const stamp = ts => time(ts,history.range!=='1h',history.range==='1h')
+  const value = (s,ts) => {
+    const p = s.data[nearest(s.data,ts)]
+    if (!p || !Number.isFinite(p.v) || Math.abs(p.ts-ts)>history.tolerance) return '—'
+    return metric.format(p.v)
+  }
+
+  function table() {
+    const table = node('table')
+    if (metric.free) table.append(node('caption','Alert at 10%'))
+    const header = table.createTHead().insertRow()
+    for (const label of ['Time',...series.map(s=>s.label)]) header.append(node('th',label))
+    const body = table.createTBody()
+    for (const ts of ticks.toReversed()) {
+      const row = body.insertRow()
+      row.insertCell().textContent = stamp(ts)
+      for (const s of series) row.insertCell().textContent = value(s,ts)
+    }
+    records.replaceChildren(table)
+  }
+
+  function draw() {
+    if (!canvas.clientWidth || !ticks?.length) return
+    const ctx = canvasContext(canvas)
+    const h = canvas.clientHeight-40, w = canvas.clientWidth
+    const values = series.flatMap(s => s.data.map(p=>p.v)).filter(Number.isFinite)
+    if (metric.free) values.push(10)
+    const min = Math.min(...values), max = Math.max(...values)
+    const span = Math.max(max-min,max*.06,.01)
+    const base = 10**Math.floor(Math.log10(span/3))
+    const step = [1,2,2.5,5,10].map(n=>n*base).find(n=>n*3>=span)
+    const low = Math.max(0,Math.floor(min/step)*step)
+    const high = low + step*(max>low+3*step ? 4 : 3)
+    const labels = Array.from({length:Math.round((high-low)/step)+1},(_,i)=>metric.axis(low+i*step,step))
+    const right = w-Math.max(...labels.map(l=>ctx.measureText(l).width))-16
+    const x = ts => 4+(right-4)*(ts-ticks[0])/Math.max(1,ticks.at(-1)-ticks[0])
+    const y = v => 12+h*(high-v)/(high-low)
+    ctx.fillStyle = color('faint')
+    ctx.textAlign = 'right'
+    labels.forEach((label,i) => {
+      const top = Math.round(y(low+i*step))+.5
+      ctx.strokeStyle = color('line')
+      ctx.beginPath()
+      ctx.moveTo(0,top)
+      ctx.lineTo(right,top)
+      ctx.stroke()
+      ctx.fillText(label,w,top)
+    })
+    const date = ts => history.range==='1h' ? time(ts) : new Date(ts*1000).toLocaleDateString(undefined,{month:'short',day:'numeric'})
+    ctx.fillText(history.range==='24h'?time(ticks.at(-1),true):date(ticks.at(-1)),right,h+32)
+    ctx.textAlign = 'left'
+    if (ticks.length>1) ctx.fillText(history.range==='24h'?time(ticks[0],true):date(ticks[0]),0,h+32)
+    if (metric.free) {
+      ctx.strokeStyle = color('bad')
+      ctx.lineWidth = 1.5
+      ctx.setLineDash([6,4])
+      ctx.beginPath()
+      ctx.moveTo(0,y(10))
+      ctx.lineTo(right,y(10))
+      ctx.stroke()
+      ctx.fillStyle = color('muted')
+      ctx.fillText('Alert at 10%',0,y(10)+(y(10)<24?14:-12))
+    }
+    for (const s of series.toReversed()) {
+      const path = s.data.filter(p=>Number.isFinite(p.v)).map(p=>[x(p.ts),y(p.v)])
+      line(ctx,path,s.ink,!metric.parts && s.ink==='accent' && h+12,s.ink==='prev')
+    }
+    if (metric.parts) {
+      const ends = series.map(s=>y(s.data.at(-1).v))
+      series.forEach(({label,ink},i) => {
+        const top = Math.max(12,Math.min(h+12,ends[i]+(Math.abs(ends[0]-ends[1])<26 ? (i ? 14 : -14) : 0)))
+        const left = right-ctx.measureText(label).width-16
+        ctx.fillStyle = color('surface')
+        ctx.fillRect(left-4,top-10,right-left+4,20)
+        ctx.fillStyle = color('ink')
+        ctx.fillText(label,left,top)
+        ctx.fillStyle = color(ink)
+        ctx.fillRect(right-10,top-1,10,2)
+      })
+    }
+    canvas.onpointermove = canvas.onpointerdown = e => inspect(nearest(ticks,
+      ticks[0]+(e.offsetX-4)/(right-4)*(ticks.at(-1)-ticks[0]),t=>t))
+    if (index<0) return
+    const ts = ticks[index]
+    const left = x(ts)
+    ctx.fillStyle = color('muted')
+    ctx.fillRect(left,8,1,h+8)
+    tip.replaceChildren(node('strong',stamp(ts)))
+    for (const s of series) {
+      const row = node('div',null,'key '+s.ink)
+      row.append(node('strong',value(s,ts)),node('span',s.label))
+      tip.append(row)
+    }
+    if (metric.free) tip.append(node('span','Alert at 10%'))
+    tip.hidden = false
+    tip.style.left = Math.max(0,Math.min(w-tip.offsetWidth,left+tip.offsetWidth+12>w?left-tip.offsetWidth-12:left+12))+'px'
+  }
+
+  function inspect(i) {
+    if (i===index) return
+    index = i
+    tip.hidden = true
+    draw()
+  }
+  canvas.onfocus = () => inspect(ticks.length-1)
+  canvas.onblur = canvas.onpointerleave = () => inspect(-1)
+  canvas.onkeydown = e => {
+    if (e.key==='Escape') inspect(-1)
+    if (e.key==='ArrowLeft') inspect(Math.max(0,index-1))
+    if (e.key==='ArrowRight') inspect(Math.min(ticks.length-1,index+1))
+  }
+  toggle.onclick = () => {
+    plot.hidden = !plot.hidden
+    records.hidden = !plot.hidden
+    toggle.textContent = plot.hidden ? 'View as chart' : 'View as table'
+    if (plot.hidden) table()
+    else draw()
+  }
+
+  return (next,data) => {
+    if (!data) return
+    if (metric!==next || history.range!==data.range) index = -1
+    metric = next
+    history = data
+    series = seriesFor(metric,history)
+    ticks = [...new Set(series.flatMap(s=>s.data.filter(p=>Number.isFinite(p.v)).map(p=>p.ts)))].sort((a,b)=>a-b)
+    index = Math.min(index,ticks.length-1)
+    if (index<0) tip.hidden = true
+    canvas.setAttribute('aria-label',metric.label+'. Use arrow keys to explore.')
+    empty.hidden = Boolean(ticks.length)
+    empty.textContent = 'Collecting data — the '+history.range+' view fills in as minutes pass'
+    canvas.hidden = toggle.hidden = !ticks.length
+    if (!ticks.length) { plot.hidden = false; records.hidden = true }
+    legend.replaceChildren(...series.map(s=>node('span',s.label,'key '+s.ink)))
+    if (plot.hidden) table()
+    else draw()
+  }
+}

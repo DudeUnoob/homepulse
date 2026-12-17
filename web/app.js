@@ -1,3 +1,5 @@
+import {point} from './js/metrics.js'
+import {overview} from './js/overview.js'
 import {$, node, duration, percent, periods, alertRows} from './js/ui.js'
 
 const links = [...document.querySelectorAll('nav a')]
@@ -10,7 +12,8 @@ try {
   compare = localStorage.getItem('compare') !== 'false'
 } catch {}
 
-let state, page
+let state, page, update, historyData
+const views = {overview}
 function health() {
   const {sample,snapshot,uptime,alerts,pending} = state
   const info = snapshot.info
@@ -51,11 +54,32 @@ function choose(next, enabled) {
     localStorage.setItem('range',range)
     localStorage.setItem('compare',compare)
   } catch {}
-  if (state) render('range')
+  loadHistory()
 }
 
 function render(change) {
-  if (change === 'mount') $('view').replaceChildren(node('h2',document.title.split(' · ')[0]))
+  if (change==='mount') update = views[page]?.(state)
+  update?.(state,historyData,change)
+}
+
+const tolerances = {'1h':60,'24h':96,'7d':672,'30d':2880}
+let request = 0
+async function loadHistory() {
+  const id = ++request
+  const path = 'history?range='+range
+  if (historyData?.range!==range) $('view').classList.add('loading')
+  let current,previous
+  try {
+    [current,previous] = await Promise.all([api(path),compare ? api(path+'&period=previous') : []])
+  } catch {
+    if (id===request) connection(false)
+    return
+  } finally {
+    if (id===request) $('view').classList.remove('loading')
+  }
+  if (id!==request) return
+  historyData = {range,compare,current,previous,tolerance:tolerances[range]}
+  if (state) render('history')
 }
 
 function connection(online) {
@@ -78,6 +102,7 @@ async function refresh() {
     return
   }
   health()
+  if (first) loadHistory()
   render(first ? 'mount' : 'state')
 }
 
@@ -93,6 +118,12 @@ events.onerror = () => connection(false)
 events.addEventListener('sample',e => {
   if (!state) return
   state.sample = JSON.parse(e.data)
+  if (historyData?.range==='1h') {
+    const rows = historyData.current
+    rows.push(point(state.sample))
+    while (rows[0].ts < state.sample.ts-3600) rows.shift()
+    render('history')
+  }
   render('sample')
 })
 events.addEventListener('snapshot',e => {
@@ -102,4 +133,7 @@ events.addEventListener('snapshot',e => {
   render(Object.keys(fields)[0])
 })
 events.addEventListener('alert',refresh)
+window.onresize = () => { if (state) render('resize') }
+matchMedia('(prefers-color-scheme:dark)').onchange = window.onresize
 setInterval(refresh,15000)
+setInterval(loadHistory,60000)
