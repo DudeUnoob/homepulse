@@ -85,3 +85,35 @@ class Install(unittest.TestCase):
         with redirect_stdout(StringIO()):
             cli.serve('on',{})
         run.assert_not_called()
+
+    @patch('homepulse.cli.systemctl')
+    def test_migration_refuses_conflicting_history(self,ctl):
+        self.data.mkdir(parents=True)
+        (self.data/'homepulse.db').write_bytes(b'current')
+        old = self.data.with_name('sysmon')
+        old.mkdir()
+        (old/'sysmon.db').write_bytes(b'original')
+        with self.assertRaises(SystemExit):
+            cli.migrate()
+        ctl.assert_not_called()
+        self.assertEqual((self.data/'homepulse.db').read_bytes(),b'current')
+        self.assertEqual((old/'sysmon.db').read_bytes(),b'original')
+
+    @patch('homepulse.cli.probe')
+    @patch('homepulse.cli.subprocess.run')
+    def test_serve_uses_only_the_monitor_route(self,run,probe):
+        import json
+        status = json.dumps(dict(BackendState='Running',Self=dict(DNSName='node.test.')))
+        def route(port):
+            proxy = {'Proxy':f'http://127.0.0.1:{port}'}
+            return json.dumps({'Web':{'node.test:443':{'Handlers':{'/':proxy}}}})
+        probe.side_effect = [status,'{}',status,route(8787),status,route(9000),status,route(8787)]
+        with redirect_stdout(StringIO()):
+            cli.serve('on',{})
+            cli.serve('on',{})
+            cli.serve('off',{})
+            cli.serve('off',{})
+            cli.serve('on',{'tailscale':False})
+        self.assertEqual([call.args[0] for call in run.call_args_list],[
+            ['tailscale','serve','--bg','--https=443','http://127.0.0.1:8787'],
+            ['tailscale','serve','--https=443','--set-path=/','off']])

@@ -29,6 +29,9 @@ def systemctl(*args):
 def migrate():
     paths = [(p.with_name('sysmon'),p) for p in (CONFIG.parent,DATA)]
     unit = UNIT.with_name('sysmon.service')
+    if not any(old.exists() for old,_ in paths) and not (DATA/'sysmon.db').exists():
+        if not unit.exists() or '-m sysmon' not in unit.read_text():
+            return
     for old,new in paths:
         if old.exists() and new.exists():
             sys.exit(f'Both {old} and {new} exist. Move one aside before retrying.')
@@ -37,10 +40,14 @@ def migrate():
     for old,new in paths:
         if old.exists():
             old.rename(new)
-    for suffix in ('-wal','-shm',''):
-        old = DATA/('sysmon.db'+suffix)
+    files = [(DATA/('sysmon.db'+suffix),DATA/('homepulse.db'+suffix))
+             for suffix in ('-wal','-shm','')]
+    for old,new in files:
+        if old.exists() and new.exists():
+            sys.exit(f'Cannot migrate {old}. Destination {new} already exists.')
+    for old,new in files:
         if old.exists():
-            old.rename(DATA/('homepulse.db'+suffix))
+            old.rename(new)
     unit.unlink(missing_ok=True)
 
 
@@ -99,14 +106,14 @@ def serve(action,config):
         routes = json.loads(probe('tailscale','serve','status','--json') or 'null')
         if routes is None:
             raise ValueError
-        web = routes.get('Web',{}).get(dns+':443',{})
+        web = (routes.get('Web') or {}).get(dns+':443',{})
         handler = web.get('Handlers',{}).get('/')
         if handler and handler.get('Proxy')!=url(config):
             print('Leaving the existing HTTPS route in place. See README.md#remote-access.')
             return
         if action=='off':
             if handler:
-                subprocess.run(['tailscale','serve','--https=443','off'],timeout=20,check=True)
+                subprocess.run(['tailscale','serve','--https=443','--set-path=/','off'],timeout=20,check=True)
         elif action=='on' or handler:
             if not handler:
                 subprocess.run(['tailscale','serve','--bg','--https=443',url(config)],timeout=20,check=True)
@@ -151,7 +158,7 @@ def doctor():
           'sudo usermod -aG systemd-journal $USER then log in again')
     check(shutil.which('tailscale'),'Tailscale installed','optional, see README.md#remote-access')
     check(tailnet(),'Tailscale logged in','optional, sudo tailscale up')
-    state = probe('systemctl','--user','is-active','homepulse')
+    state = probe('systemctl','--user','show','homepulse','-p','ActiveState','--value')
     active = state=='active'
     legacy = CONFIG.parent.with_name('sysmon').exists() and probe('systemctl','--user','is-active','sysmon')=='active'
     free = port_free(config)
@@ -160,7 +167,10 @@ def doctor():
     check(free or owner,f'Port {port} '+('available' if free else 'used by '+(owner or 'another process')),
           'ss -lntp then change port in config.toml','FAIL')
     enabled = probe('systemctl','--user','is-enabled','homepulse')=='enabled'
-    check(active and enabled,'Service active and enabled','bin/homepulse on')
+    if state=='failed':
+        check(False,'Service failed','bin/homepulse logs','FAIL')
+    else:
+        check(active and enabled,'Service active and enabled','bin/homepulse on')
     return int(failed)
 
 
