@@ -1,4 +1,4 @@
-import {$,node,time,duration,alertRows} from './ui.js'
+import {$,api,node,time,duration,alertRows} from './ui.js'
 import {bytes,gib} from './metrics.js'
 import {table} from './resources.js'
 
@@ -88,8 +88,7 @@ export function system(state,stop) {
     const confirm = $('confirm')
     confirm.disabled = true
     try {
-      const response = await fetch('/api/off',{method:'POST',headers:{'X-Sysmon-Action':'off'}})
-      if (response.status!==202) throw Error(response.status)
+      await api('off',{method:'POST',headers:{'X-Sysmon-Action':'off'}},202)
       stop()
     } catch {
       confirm.disabled = false

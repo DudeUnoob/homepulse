@@ -3,7 +3,7 @@ import {storage,networkView} from './js/resources.js'
 import {logs,system} from './js/details.js'
 import {point} from './js/metrics.js'
 import {overview} from './js/overview.js'
-import {$, node, duration, percent, periods, alertRows} from './js/ui.js'
+import {$, api, node, duration, percent, periods, alertRows} from './js/ui.js'
 
 const links = [...document.querySelectorAll('nav a')]
 const ranges = [...$('ranges').children]
@@ -78,9 +78,10 @@ function render(change) {
 }
 
 const tolerances = {'1h':60,'24h':120,'7d':3600,'30d':3600}
-let request = 0
+let request = 0, historyLoading = false
 async function loadHistory() {
   const id = ++request
+  historyLoading = true
   const path = 'history?range='+range
   const data = {range,compare,tolerance:tolerances[range],current:[],previous:[]}
   if (historyData?.range!==range || historyData?.compare!==compare || historyData?.error) {
@@ -90,10 +91,16 @@ async function loadHistory() {
   try {
     const [current,previous] = await Promise.all([api(path),compare ? api(path+'&period=previous') : []])
     if (id!==request) return
+    if (range==='1h') {
+      const last = current.at(-1)?.ts ?? -Infinity
+      current.push(...historyData.current.filter(row=>row.ts>last))
+    }
     historyData = {...data,current,previous}
   } catch {
     if (id!==request) return
     historyData = {...data,error:true,retry:loadHistory}
+  } finally {
+    if (id===request) historyLoading = false
   }
   render('history')
 }
@@ -103,25 +110,25 @@ function connection(online) {
   $('live').className = 'dot '+(online ? 'good' : 'warn')
 }
 
-async function api(path) {
-  const response = await fetch('/api/'+path)
-  if (!response.ok) throw Error(response.status)
-  return response.json()
-}
-
-let stateRequest = 0
+let stateRequest = 0, stateLoading = false
+let latestSample, snapshotChanges = {}
 async function refresh() {
   const id = ++stateRequest
+  stateLoading = true
+  snapshotChanges = {}
   let next
   try {
     next = await api('state')
   } catch {
-    if (!stopped && id===stateRequest) connection(false)
     return
+  } finally {
+    if (id===stateRequest) stateLoading = false
   }
   if (stopped || id!==stateRequest) return
+  if (next.sample?.ts >= (latestSample?.ts ?? -Infinity)) latestSample = next.sample
+  else if (latestSample) next.sample = latestSample
+  Object.assign(next.snapshot,snapshotChanges)
   state = next
-  connection(events.readyState===EventSource.OPEN)
   if (state.sample?.mem && state.sample.disks) health()
   if (!historyData) loadHistory()
   render('state')
@@ -133,21 +140,28 @@ window.onhashchange = navigate
 controls()
 navigate()
 
-let events, reconnectTimer
+let events, reconnectTimer, watchdog
 let delay = 1000
 let stopped = false
+function sampleDeadline() {
+  return Math.max(15000,(latestSample?.interval || 1)*3000)
+}
+
 function connect() {
   if (stopped) return
   clearTimeout(reconnectTimer)
+  clearTimeout(watchdog)
+  connection(false)
+  watchdog = setTimeout(connect,sampleDeadline())
   events?.close()
   events = new EventSource('/api/stream')
   events.onopen = () => {
     delay = 1000
-    connection(true)
     refresh()
   }
   events.onerror = () => {
     events.close()
+    clearTimeout(watchdog)
     connection(false)
     reconnectTimer = setTimeout(connect,delay)
     delay = Math.min(delay*2,30000)
@@ -158,11 +172,19 @@ function connect() {
 }
 
 function sample(e) {
+  latestSample = JSON.parse(e.data)
+  const deadline = sampleDeadline()
+  const age = Math.max(0,Date.now()-latestSample.ts*1000)
+  connection(age<deadline)
+  if (age<deadline) {
+    clearTimeout(watchdog)
+    watchdog = setTimeout(connect,deadline-age)
+  }
   if (!state) return
-  state.sample = JSON.parse(e.data)
+  state.sample = latestSample
   if (!state.sample.mem || !state.sample.disks) return
   if (!mounted) health()
-  if (historyData?.range==='1h' && !historyData.loading && !historyData.error) {
+  if (historyData?.range==='1h' && !historyData.error) {
     const rows = historyData.current
     rows.push(point(state.sample))
     while (rows[0].ts < state.sample.ts-3600) rows.shift()
@@ -171,8 +193,9 @@ function sample(e) {
 }
 
 function snapshot(e) {
-  if (!state) return
   const fields = JSON.parse(e.data)
+  Object.assign(snapshotChanges,fields)
+  if (!state) return
   Object.assign(state.snapshot,fields)
   render(Object.keys(fields)[0])
 }
@@ -184,13 +207,14 @@ connect()
 window.onresize = () => { if (state) render('resize') }
 const theme = matchMedia('(prefers-color-scheme:dark)')
 theme.onchange = window.onresize
-const stateTimer = setInterval(refresh,15000)
-const historyTimer = setInterval(loadHistory,60000)
+const stateTimer = setInterval(() => { if (!stateLoading) refresh() },15000)
+const historyTimer = setInterval(() => { if (!historyLoading) loadHistory() },60000)
 
 function stop() {
   stopped = true
   request++
   clearTimeout(reconnectTimer)
+  clearTimeout(watchdog)
   document.onvisibilitychange = null
   clearInterval(stateTimer)
   clearInterval(historyTimer)

@@ -1,3 +1,15 @@
+export async function api(path, options, expected) {
+  const controller = new AbortController()
+  const timeout = setTimeout(() => controller.abort(),10000)
+  try {
+    const response = await fetch('/api/'+path,{...options,signal:controller.signal})
+    if (!response.ok || (expected && response.status!==expected)) throw Error(response.status)
+    return await response.json()
+  } finally {
+    clearTimeout(timeout)
+  }
+}
+
 export const $ = id => document.getElementById(id)
 export function node(tag, text, cls) {
   const el = document.createElement(tag)
