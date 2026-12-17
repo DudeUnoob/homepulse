@@ -2,12 +2,11 @@ import {$,node,percent} from './ui.js'
 import {metrics,network,io,gib,rate} from './metrics.js'
 import {chart} from './charts.js'
 
-export function storage(state) {
+export function storage() {
   $('view').innerHTML = `
     <div class="pair" id="capacity"></div>
     <section class="panel"><h2>Disk I/O</h2><div id="io"></div></section>
     <section class="panel"><h2>Devices</h2><div id="devices"></div></section>`
-  const free = metrics(state.sample).filter(m=>m.free)
   const disks = ['/mnt/c','/'].map((mount,i)=>{
     const panel = node('section',null,'panel')
     panel.innerHTML = `<h2></h2><p class="capacity"></p><div class="track"><div></div></div>
@@ -16,10 +15,10 @@ export function storage(state) {
     title.textContent = i ? 'Linux' : 'Windows C:'
     $('capacity').append(panel)
     const plot = chart(container)
-    return (sample,history,change) => {
+    return (sample,history,change,free) => {
       const disk = sample.disks.find(d=>d.mount===mount)
-      track.hidden = !disk
-      if (disk) {
+      track.hidden = !disk?.total
+      if (disk?.total) {
         const used = disk.used*100/disk.total
         amount.replaceChildren(node('strong',gib(disk.free)+' free'),' of '+gib(disk.total))
         track.firstChild.style.width = used+'%'
@@ -28,12 +27,13 @@ export function storage(state) {
         amount.textContent = 'Unavailable'
         stats.replaceChildren()
       }
-      if (['history','mount','resize'].includes(change)) plot(free[i],history)
+      if (['history','mount','resize','state','sample'].includes(change)) plot(free[i],history)
     }
   })
   const plot = chart($('io'))
   return ({sample},history,change) => {
-    for (const disk of disks) disk(sample,history,change)
+    const free = metrics(sample).filter(m=>m.free)
+    for (const disk of disks) disk(sample,history,change,free)
     if (['history','mount','resize'].includes(change)) plot(io,history)
     table('devices',['Device','Read/s','Write/s'],sample.diskio.map(d=>[d.dev,rate(d.read_bps),rate(d.write_bps)]))
   }

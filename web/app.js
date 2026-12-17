@@ -3,7 +3,7 @@ import {storage,networkView} from './js/resources.js'
 import {logs,system} from './js/details.js'
 import {point} from './js/metrics.js'
 import {overview} from './js/overview.js'
-import {$, api, node, duration, percent, periods, alertRows} from './js/ui.js'
+import {$, api, node, duration, percent, periods, alertRows, titles} from './js/ui.js'
 
 const links = [...document.querySelectorAll('nav a')]
 const ranges = [...$('ranges').children]
@@ -23,10 +23,14 @@ function health() {
   const info = snapshot.info
   $('host').textContent = info?.hostname || 'WSL'
   const count = alerts.filter(a=>a.phase==='firing').length
-  const status = count ? 'bad' : 'good'
-  const icon = node('span',count ? '!' : '✓','status '+status)
-  $('verdict').className = ''
-  $('verdict').replaceChildren(icon,count ? count+(count===1?' issue needs':' issues need')+' attention' : 'All systems normal')
+  const watching = [...state.pending.map(id=>titles[id] || id),...(state.stale || []).map(name=>name+' stale')]
+  const icon = node('span',count || watching.length ? '!' : '✓','status')
+  if (count) icon.classList.add('bad')
+  else if (!watching.length) icon.classList.add('good')
+  const verdict = count ? count+(count===1?' issue needs':' issues need')+' attention'
+    : watching.length ? 'Watching: '+watching.join(', ') : 'All systems normal'
+  $('verdict').className = !count && watching.length ? 'warn' : ''
+  $('verdict').replaceChildren(icon,verdict)
   $('warnings').replaceChildren(...alertRows(state))
   const meta = ['Up '+(info ? duration(sample.ts-info.boot_time) : '—'),'Monitor '+duration(uptime.monitor_s),
     ...periods.map((p,i) => (i ? '' : 'Availability ')+percent(uptime[p])+' ('+p+')')]
@@ -62,8 +66,12 @@ function choose(next, enabled) {
   loadHistory()
 }
 
+function ready() {
+  return state?.sample?.mem?.total && state.sample.disks?.length
+}
+
 function render(change) {
-  if (!state?.sample?.mem || !state.sample.disks) return
+  if (!ready()) return
   if (!mounted) {
     try {
       update = views[page](state,stop)
@@ -77,13 +85,12 @@ function render(change) {
   update(state,historyData,change)
 }
 
-const tolerances = {'1h':60,'24h':120,'7d':3600,'30d':3600}
 let request = 0, historyLoading = false
 async function loadHistory() {
   const id = ++request
   historyLoading = true
   const path = 'history?range='+range
-  const data = {range,compare,tolerance:tolerances[range],current:[],previous:[]}
+  const data = {range,compare,current:[],previous:[]}
   if (historyData?.range!==range || historyData?.compare!==compare || historyData?.error) {
     historyData = {...data,loading:true}
     render('history')
@@ -167,6 +174,9 @@ function connect() {
     delay = Math.min(delay*2,30000)
   }
   events.addEventListener('sample',sample)
+  events.addEventListener('sample',() => {
+    if (state?.stale?.length && !stateLoading) refresh()
+  },{once:true})
   events.addEventListener('snapshot',snapshot)
   events.addEventListener('alert',refresh)
 }
@@ -182,7 +192,7 @@ function sample(e) {
   }
   if (!state) return
   state.sample = latestSample
-  if (!state.sample.mem || !state.sample.disks) return
+  if (!ready()) return
   if (!mounted) health()
   if (historyData?.range==='1h' && !historyData.error) {
     const rows = historyData.current

@@ -40,7 +40,7 @@ function line(ctx, points, ink, fill, dotted=false) {
 function trace(ctx,samples,path,spacing,ink,fill,dotted) {
   let start = 0
   for (let i=1;i<samples.length;i++) {
-    if (samples[i].ts-samples[i-1].ts <= 2.5*(samples[i-1].spacing ?? spacing)) continue
+    if (samples[i].ts-samples[i-1].ts <= 1.5*(samples[i-1].spacing ?? spacing)) continue
     line(ctx,path.slice(start,i),ink,fill,dotted)
     start = i
   }
@@ -48,6 +48,10 @@ function trace(ctx,samples,path,spacing,ink,fill,dotted) {
 }
 
 const spacing = {'1h':4,'24h':120,'7d':3600,'30d':3600}
+
+function interval(range, series) {
+  return range==='1h' && series.ink==='prev' ? 60 : spacing[range]
+}
 
 export function spark(canvas,{current:rows,range},metric) {
   const ctx = canvasContext(canvas)
@@ -113,7 +117,7 @@ export function chart(container) {
   const stamp = ts => time(ts,history.range!=='1h',history.range==='1h')
   const value = (s,ts) => {
     const p = s.data[nearest(s.data,ts)]
-    if (!p || !Number.isFinite(p.v) || Math.abs(p.ts-ts)>history.tolerance) return '—'
+    if (!p || !Number.isFinite(p.v) || Math.abs(p.ts-ts)>(p.spacing ?? interval(history.range,s))/2) return '—'
     return metric.format(p.v)
   }
 
@@ -185,8 +189,7 @@ export function chart(container) {
     for (const s of series.toReversed()) {
       const samples = s.data.filter(p=>Number.isFinite(p.v))
       const path = samples.map(p=>[x(p.ts),y(p.v)])
-      const interval = history.range==='1h' && s.ink==='prev' ? 60 : spacing[history.range]
-      trace(ctx,samples,path,interval,s.ink,!metric.parts && s.ink==='accent' && h+12,s.ink==='prev')
+      trace(ctx,samples,path,interval(history.range,s),s.ink,!metric.parts && s.ink==='accent' && h+12,s.ink==='prev')
     }
     if (metric.parts) {
       const ends = series.map(s=>y(s.data.at(-1).v))
@@ -244,7 +247,7 @@ export function chart(container) {
 
   return (next,data) => {
     if (!data) return
-    if (metric!==next || history.range!==data.range) {
+    if (metric?.label!==next.label || history.range!==data.range) {
       index = -1
       stamps.clear()
     }

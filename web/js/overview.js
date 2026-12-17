@@ -54,7 +54,7 @@ export function overview(state) {
       <section class="panel"><h2>Watched services</h2><div id="services"></div></section>
     </div>
     <p class="muted" id="cost"></p>`
-  const items = metrics(state.sample)
+  let items = metrics(state.sample)
   const plot = chart($('main-chart'))
   let selected = 0
   let data
@@ -85,9 +85,10 @@ export function overview(state) {
   return (state,history,change) => {
     data = history
     const sample = state.sample
+    items = metrics(sample)
     if (['mount','state'].includes(change)) availability(state)
     if (['mount','state','info'].includes(change)) watched(state)
-    if (['mount','history','resize'].includes(change)) draw()
+    if (['mount','history','resize','state','sample'].includes(change)) draw()
     const row = point(sample)
     cards.forEach((card,i) => {
       const metric = items[i]

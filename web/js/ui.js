@@ -32,7 +32,7 @@ export function time(ts, day = false, seconds = false) {
 
 export const percent = v => v == null ? '—' : +v.toFixed(1)+'%'
 export const periods = ['24h','7d','30d']
-const titles = {mem_high:'Memory high', swap_high:'Swap high', cpu_high:'CPU high',
+export const titles = {mem_high:'Memory high', swap_high:'Swap high', cpu_high:'CPU high',
   watched_down:'Process missing', failed_units:'Failed units'}
 
 export function alertRows({alerts,pending,sample}) {
