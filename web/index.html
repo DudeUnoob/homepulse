@@ -1,41 +1,42 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>sysmon · Machine health</title>
-<link rel="stylesheet" href="/style.css">
-<script defer src="/app.js"></script>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Overview · homepulse</title>
+  <link rel="stylesheet" href="/style.css">
+  <link rel="preload" as="font" type="font/woff2" href="/fonts/geist.woff2" crossorigin>
+  <script type="module" src="/app.js"></script>
 </head>
 <body>
-<header><div class="wrap row">
-<strong class="brand"><svg viewBox="0 0 32 26" aria-hidden="true"><path d="M1 14h7l5-12 6 22 5-14 3 4h4"/></svg>sysmon</strong>
-<span id="live">Connecting…</span></div></header>
-<main class="wrap">
-<div class="row title"><h1 id="host">Machine health</h1><b id="status">…</b></div>
-<div id="summary"></div>
-<div id="warnings"></div>
-<section id="tiles"></section>
-<section class="panel">
-<div class="row"><h2>Resource history</h2><div id="ranges"><button class="active">1h</button><button>24h</button><button>7d</button><button>30d</button></div></div>
-<div id="charts"></div><small id="period"></small>
-</section>
-<section class="panel">
-<div class="row"><h2>Top processes</h2><div id="tabs"><button class="active">CPU</button><button>Memory</button></div></div>
-<div id="procs"></div>
-</section>
-<div class="columns">
-<section class="panel"><h2>Watched services</h2><div id="watched"></div></section>
-<section class="panel"><h2>System checks</h2><div id="checks"></div></section>
-</div>
-<section class="panel"><div class="row"><h2>Journal errors</h2><input id="filter" type="search" placeholder="Filter errors" aria-label="Filter errors"></div><div class="scroll" id="errors"></div></section>
-<div class="columns">
-<section class="panel"><h2>Listening ports</h2><div class="scroll" id="ports"></div></section>
-<section class="panel"><h2>System information</h2><div id="info"></div><h2>Sessions</h2><div id="sessions"></div></section>
-</div>
-<section class="panel"><div class="row"><h2>Availability</h2><small>Last 7 days</small></div>
-<div id="strip"></div><div class="legend"><span>Up</span><span>Down</span><span>Paused</span></div></section>
-<section class="panel"><h2>Alert history</h2><div id="history" class="scroll"></div></section>
-<footer class="row"><small id="cost"></small><button id="off">Turn off monitor</button></footer>
-</main>
-</body></html>
+  <header>
+    <div class="wrap top">
+      <svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true">
+        <rect width="28" height="28" rx="7" fill="currentColor"/>
+        <path d="M4 15h5l3-8 4 14 3-9 2 3h3" fill="none" stroke="var(--surface)" stroke-width="2" stroke-linejoin="round"/>
+      </svg>
+      <strong id="host">WSL</strong><span class="muted brand">homepulse</span>
+      <span id="live" class="dot muted" role="status">Connecting…</span>
+      <div class="controls">
+        <div id="ranges" role="group" aria-label="Time range">
+          <button>1h</button><button>24h</button><button>7d</button><button>30d</button>
+        </div>
+        <button id="compare" role="switch" aria-checked="true">Compare</button>
+      </div>
+    </div>
+  </header>
+  <main class="wrap">
+    <section class="health">
+      <h1 id="verdict" class="skeleton">Checking health</h1>
+      <div id="warnings"></div>
+      <div id="meta" class="muted"></div>
+    </section>
+    <nav aria-label="Dashboard">
+      <a href="#overview">Overview</a><a href="#processes">Processes</a>
+      <a href="#storage">Storage</a><a href="#network">Network</a>
+      <a href="#logs">Logs &amp; alerts</a><a href="#system">System</a>
+    </nav>
+    <div id="view"><div class="panel skeleton"></div></div>
+  </main>
+</body>
+</html>
