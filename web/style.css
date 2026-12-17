@@ -93,6 +93,7 @@ h1.skeleton {width:240px}
 .metric[aria-pressed=true] {border-color:var(--accent)}
 .metric[aria-pressed=true]::after {content:"";position:absolute;inset:0;border:1px solid var(--accent);border-radius:9px;pointer-events:none}
 .label,.metric canvas {grid-column:1/-1}
+.label,#capacity h2,#metric-title {overflow-wrap:anywhere}
 .label {font-size:13px;display:flex;gap:4px;align-items:center;flex-wrap:wrap}
 .low {margin-left:auto}
 .metric strong {font-size:28px;font-weight:500;letter-spacing:-.04em;white-space:nowrap;line-height:1.3}

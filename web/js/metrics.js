@@ -12,7 +12,7 @@ export const gib = v => (v/1024**3).toFixed(1)+' GiB'
 export function point(s) {
   const sum = (rows,key) => rows.reduce((n,row)=>n+row[key],0)
   return {ts:s.ts,spacing:s.interval,cpu_avg:s.cpu.total,mem_used_avg:s.mem.used,swap_used_avg:s.mem.swap_used,load1:s.load[0],
-    c_free:s.disks.find(d=>d.mount==='/mnt/c')?.free,root_free:s.disks.find(d=>d.mount==='/')?.free,
+    disks:Object.fromEntries(s.disks.map(d=>[d.mount,d])),
     net_rx_bps:sum(s.net,'rx_bps'),net_tx_bps:sum(s.net,'tx_bps'),
     disk_r_bps:sum(s.diskio,'read_bps'),disk_w_bps:sum(s.diskio,'write_bps')}
 }
@@ -29,12 +29,18 @@ export const network = throughput('Throughput',[['Receive','net_rx_bps'],['Send'
 export const io = throughput('Disk I/O',[['Read','disk_r_bps'],['Write','disk_w_bps']])
 
 export function metrics({mem,disks}) {
-  const disk = mount => disks.find(d=>d.mount===mount)?.total
   return [
     ratio('CPU','cpu_avg',100),ratio('Memory','mem_used_avg',mem.total),ratio('Swap','swap_used_avg',mem.swap_total),
     {label:'Load (1m)',get:r=>r.load1,format:v=>v.toFixed(2),axis:v=>String(+v.toFixed(3))},
     {...network,label:'Network',parts:null},{...io,parts:null},
-    ratio('Windows C: free','c_free',disk('/mnt/c'),true),ratio('Linux free','root_free',disk('/'),true)
+    ...disks.map(({mount,label,total})=>({
+      ...ratio(label+' free',mount,total,true),mount,
+      get(row) {
+        const disk = row.disks?.[mount]
+        const capacity = disk?.total ?? total
+        return disk?.free==null || !capacity ? null : disk.free*100/capacity
+      }
+    }))
   ]
 }
 

@@ -16,7 +16,7 @@ try {
 } catch {}
 
 let state, page, update, historyData
-let mounted = false
+let mounted = false, diskLayout
 const views = {overview,processes,storage,network:networkView,logs,system}
 function health() {
   const {sample,snapshot,uptime,alerts} = state
@@ -67,11 +67,16 @@ function choose(next, enabled) {
 }
 
 function ready() {
-  return state?.sample?.mem?.total && state.sample.disks?.length
+  return state?.sample?.mem?.total && Array.isArray(state.sample.disks)
 }
 
 function render(change) {
   if (!ready()) return
+  if (page==='overview' || page==='storage') {
+    const layout = JSON.stringify(state.sample.disks.map(d=>[d.mount,d.label]))
+    if (layout!==diskLayout) mounted = false
+    diskLayout = layout
+  }
   if (!mounted) {
     try {
       update = views[page](state,stop)

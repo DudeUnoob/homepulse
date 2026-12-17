@@ -38,6 +38,7 @@ function watched({snapshot,sample}) {
       node('span',w.up?'PID '+w.pid:'—','muted'),node('span',w.up?'up '+duration(sample.ts-w.since):'—','muted'))
     return row
   })
+  if (!rows.length) rows.push(node('p','No watched processes configured.','muted'))
   $('services').replaceChildren(...rows)
 }
 
@@ -61,7 +62,7 @@ export function overview(state) {
   const cards = items.map((metric,i) => {
     const card = node('button',null,'metric')
     const label = node('span',metric.label,'label')
-    if (i===6) label.append(node('span','! Low','low bad'))
+    if (metric.free) label.append(node('span','! Low','low bad'))
     const tip = node('span',null,'tooltip')
     tip.hidden = true
     card.append(label,node('strong'),node('span',null,'delta'),tip,node('canvas'))
@@ -92,6 +93,10 @@ export function overview(state) {
     const row = point(sample)
     cards.forEach((card,i) => {
       const metric = items[i]
+      if (metric.free) {
+        const firing = state.alerts.some(a=>a.id==='disk_low:'+metric.mount && a.phase==='firing')
+        card.querySelector('.low').hidden = !firing
+      }
       const now = metric.get(row)
       const [,value,diff] = card.children
       value.textContent = now==null?'—':metric.format(now)
@@ -103,7 +108,6 @@ export function overview(state) {
         diff.title = text==='—'?'No comparison available':'Change from previous period average'
       }
     })
-    document.querySelector('.low').hidden = !state.alerts.some(a=>a.id==='c_drive_low' && a.phase==='firing')
     $('cost').textContent = 'homepulse itself: '+sample.self.cpu_pct.toFixed(1)+'% CPU · '+Math.round(sample.self.rss/1e6)+' MB'
   }
 }

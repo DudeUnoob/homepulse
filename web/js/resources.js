@@ -2,21 +2,21 @@ import {$,node,percent} from './ui.js'
 import {metrics,network,io,gib,rate} from './metrics.js'
 import {chart} from './charts.js'
 
-export function storage() {
+export function storage(state) {
   $('view').innerHTML = `
     <div class="pair" id="capacity"></div>
     <section class="panel"><h2>Disk I/O</h2><div id="io"></div></section>
     <section class="panel"><h2>Devices</h2><div id="devices"></div></section>`
-  const disks = ['/mnt/c','/'].map((mount,i)=>{
+  const disks = state.sample.disks.map(({label},i)=>{
     const panel = node('section',null,'panel')
     panel.innerHTML = `<h2></h2><p class="capacity"></p><div class="track"><div></div></div>
       <div class="spread muted"></div><div></div>`
     const [title,amount,track,stats,container] = panel.children
-    title.textContent = i ? 'Linux' : 'Windows C:'
+    title.textContent = label
     $('capacity').append(panel)
     const plot = chart(container)
     return (sample,history,change,free) => {
-      const disk = sample.disks.find(d=>d.mount===mount)
+      const disk = sample.disks[i]
       track.hidden = !disk?.total
       if (disk?.total) {
         const used = disk.used*100/disk.total
