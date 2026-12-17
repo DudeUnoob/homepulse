@@ -2,6 +2,7 @@ import json
 import queue
 import re
 import subprocess
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -35,6 +36,8 @@ class Handler(BaseHTTPRequestHandler):
             return False
         hosts = self.headers.get_all('Host',[])
         host = re.fullmatch(r'([a-zA-Z0-9.-]+)(?::[0-9]+)?',hosts[0]) if len(hosts)==1 else None
+        if host and host[1].lower() not in self.server.allowed_hosts:
+            self.server.refresh_hosts()
         if not host or host[1].lower() not in self.server.allowed_hosts:
             self.reply(b'',code=421)
             return False
@@ -112,8 +115,16 @@ class Handler(BaseHTTPRequestHandler):
         subprocess.run(['systemd-run','--user','--collect','--no-block',ROOT/'bin/sysmon','off'],check=True)
 
 
+class Server(ThreadingHTTPServer):
+    def refresh_hosts(self, force=False):
+        now = time.monotonic()
+        if force or now-self.hosts_checked >= 60:
+            self.hosts_checked = now
+            self.allowed_hosts = allowed_hosts(self.app.config)
+
+
 def server(app, port):
-    http = ThreadingHTTPServer(('127.0.0.1',port), Handler)
-    http.allowed_hosts = allowed_hosts(app.config)
+    http = Server(('127.0.0.1',port), Handler)
     http.app = app
+    http.refresh_hosts(force=True)
     return http

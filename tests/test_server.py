@@ -98,6 +98,29 @@ class Routes(unittest.TestCase):
             self.assertEqual(response.status,202)
             self.assertTrue(called.wait(1))
 
+    def test_tailnet_name_learned_after_late_tailscale_start(self):
+        app = Monitor({'notifications': False}, ':memory:')
+        self.addCleanup(app.store.db.close)
+        app.publish('sample', Fast()())
+        with patch('sysmon.server.subprocess.check_output',side_effect=FileNotFoundError()):
+            listener = server(app, 0)
+        self.addCleanup(listener.server_close)
+        threading.Thread(target=listener.serve_forever, args=(.01,), daemon=True).start()
+        self.addCleanup(listener.shutdown)
+        conn = http.client.HTTPConnection(*listener.server_address, timeout=2)
+        self.addCleanup(conn.close)
+        def get():
+            conn.request('GET','/api/state',headers={'Host':'late.tail.net'})
+            response = conn.getresponse(); response.read()
+            return response.status
+        late = b'{"Self":{"DNSName":"late.tail.net."}}'
+        with patch('sysmon.server.subprocess.check_output',return_value=late) as check:
+            self.assertEqual(get(),421)
+            check.assert_not_called()
+            listener.hosts_checked -= 60
+            self.assertEqual(get(),200)
+            self.assertEqual(check.call_count,1)
+
     def test_tailnet_discovery_failure(self):
         import subprocess
         for error in (FileNotFoundError(),subprocess.TimeoutExpired('tailscale',3),ValueError()):
