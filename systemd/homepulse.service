@@ -8,6 +8,7 @@ ExecStart=@PYTHON@ -m homepulse
 Restart=on-failure
 RestartSec=3
 CPUQuota=5%
+MemoryHigh=48M
 MemoryMax=150M
 Nice=19
 IOSchedulingClass=idle
