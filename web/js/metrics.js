@@ -11,7 +11,7 @@ export const gib = v => (v/1024**3).toFixed(1)+' GiB'
 
 export function point(s) {
   const sum = (rows,key) => rows.reduce((n,row)=>n+row[key],0)
-  return {ts:s.ts,cpu_avg:s.cpu.total,mem_used_avg:s.mem.used,swap_used_avg:s.mem.swap_used,load1:s.load[0],
+  return {ts:s.ts,spacing:s.interval,cpu_avg:s.cpu.total,mem_used_avg:s.mem.used,swap_used_avg:s.mem.swap_used,load1:s.load[0],
     c_free:s.disks.find(d=>d.mount==='/mnt/c')?.free,root_free:s.disks.find(d=>d.mount==='/')?.free,
     net_rx_bps:sum(s.net,'rx_bps'),net_tx_bps:sum(s.net,'tx_bps'),
     disk_r_bps:sum(s.diskio,'read_bps'),disk_w_bps:sum(s.diskio,'write_bps')}

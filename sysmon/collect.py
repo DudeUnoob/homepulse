@@ -226,6 +226,8 @@ def schedule(names, viewing, wake, publish):
                 try:
                     data = fn()
                     if data is not None:
+                        if name=='sample':
+                            data['interval'] = interval
                         publish(name, data)
                 except Exception:
                     logging.exception('collector %s', name)

@@ -182,7 +182,7 @@ class HourlyStorage(unittest.TestCase):
 
     def test_whole_live_buckets(self):
         self.now = 3600
-        self.store.ring.extend(dict(ts=i*0.999,**dict.fromkeys(FIELDS,i)) for i in range(3600))
+        self.store.ring.extend(dict(ts=i*0.999,interval=1,**dict.fromkeys(FIELDS,i)) for i in range(3600))
         points = self.store.history('1h')
         self.assertEqual(len(points),900)
         self.assertEqual([p['cpu_avg'] for p in points[:2]],[1.5,5.5])
@@ -205,3 +205,14 @@ class HourlyStorage(unittest.TestCase):
         self.now = 61*86400
         self.store.flush()
         self.assertEqual(self.db.execute('SELECT count(*) FROM minutes').fetchone()[0],0)
+
+    def test_live_spacing_changes_between_idle_and_viewing(self):
+        self.now = 60
+        sample = dict(cpu=dict(total=10),mem=dict(used=1,swap_used=0),
+                      load=[1],disks=[],net=[],diskio=[])
+        for ts in (0,10.1,20.2):
+            self.store.add(dict(sample,ts=ts,interval=10))
+        for ts in range(21,27):
+            self.store.add(dict(sample,ts=ts,interval=1))
+        self.assertEqual([(r['ts'],r['spacing']) for r in self.store.history('1h')],
+                         [(0,10),(10.1,10),(20.2,10),(21,4),(25,2)])

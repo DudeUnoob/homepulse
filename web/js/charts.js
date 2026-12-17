@@ -40,7 +40,7 @@ function line(ctx, points, ink, fill, dotted=false) {
 function trace(ctx,samples,path,spacing,ink,fill,dotted) {
   let start = 0
   for (let i=1;i<samples.length;i++) {
-    if (samples[i].ts-samples[i-1].ts <= 2.5*spacing) continue
+    if (samples[i].ts-samples[i-1].ts <= 2.5*(samples[i-1].spacing ?? spacing)) continue
     line(ctx,path.slice(start,i),ink,fill,dotted)
     start = i
   }
@@ -91,10 +91,11 @@ function nearest(rows,ts,key=p=>p.ts) {
 
 function seriesFor(metric,history) {
   if (metric.parts) return metric.parts.map(([label,key],i) => ({
-    label, ink:i?'orange':'accent', data:history.current.map(r => ({ts:r.ts,v:r[key]}))
+    label, ink:i?'orange':'accent', data:history.current.map(r => ({ts:r.ts,spacing:r.spacing,v:r[key]}))
   }))
-  const series = [{label:'This period',ink:'accent',data:history.current.map(r => ({ts:r.ts,v:metric.get(r)}))}]
-  if (history.compare) series.push({label:'Previous period',ink:'prev',data:history.previous.map(r => ({ts:r.ts,v:metric.get(r)}))})
+  const reading = r => ({ts:r.ts,spacing:r.spacing,v:metric.get(r)})
+  const series = [{label:'This period',ink:'accent',data:history.current.map(reading)}]
+  if (history.compare) series.push({label:'Previous period',ink:'prev',data:history.previous.map(reading)})
   return series
 }
 

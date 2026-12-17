@@ -144,7 +144,7 @@ class Store:
         if self.batch and minute(row['ts']) != minute(self.batch[0]['ts']):
             self.flush()
         self.batch.append(row)
-        self.ring.append(row)
+        self.ring.append(dict(row,interval=sample.get('interval',1)))
         while self.ring[0]['ts'] < row['ts']-RANGES['1h']:
             self.ring.popleft()
 
@@ -226,16 +226,15 @@ class Store:
             return points
         if name == '1h' and not previous:
             rows = [r for r in self.ring if now-seconds <= r['ts'] <= now]
-            points = []
+            groups = []
             group = []
             for row in rows:
-                if group and (len(group)==4 or row['ts']-group[-1]['ts']>2.5):
-                    points.append(aggregate(group,group[0]['ts']))
+                if (not group or len(group)==4 or row['interval']!=group[0]['interval']
+                        or row['ts']-group[-1]['ts']>2.5):
                     group = []
+                    groups.append(group)
                 group.append(row)
-            if group:
-                points.append(aggregate(group,group[0]['ts']))
-            return points
+            return [dict(aggregate(g,g[0]['ts']),spacing=len(g)*g[0]['interval']) for g in groups]
         end = minute(now)-shift
         start = end-seconds
         rows = self.db.execute('SELECT * FROM minutes WHERE ts>=? AND ts<? ORDER BY ts',(start,end))
