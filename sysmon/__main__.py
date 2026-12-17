@@ -23,7 +23,7 @@ class Monitor:
         self.clients = set()
         self.errors = deque(maxlen=200)
         self.alerts = Alerts()
-        self.alerts.restore(self.store.firing())
+        self.alerts.restore(self.store.open_alerts())
         self.notifications = queue.Queue()
         self.sample = {}
         self.disks = []
@@ -37,7 +37,7 @@ class Monitor:
 
     def state(self):
         return dict(sample=self.sample,snapshot=self.snapshot.copy(),alerts=list(self.alerts.firing.values()),
-                    pending=list(self.alerts.pending),uptime=self.store.summary(),errors=list(self.errors),
+                    pending=self.alerts.pending,uptime=self.store.summary(),errors=list(self.errors),
                     history=self.store.alerts())
 
     def broadcast(self, event, data):
@@ -65,7 +65,7 @@ class Monitor:
                 state = dict(self.sample,**self.snapshot,oom=oom,gap=self.store.gap)
                 self.store.gap = 0
                 for kind,item in self.alerts.evaluate(state,data['ts']):
-                    self.store.event(kind,item['title']+' · '+item['detail'])
+                    self.store.alert(kind,item)
                     self.broadcast('alert',dict(kind=kind,**item))
                     if self.config.get('notifications',True):
                         self.notifications.put((kind,item))

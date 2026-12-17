@@ -3,6 +3,8 @@ import time
 from collections import deque
 from statistics import fmean
 
+from .alerts import ONE_SHOT, RULES
+
 FIELDS = 'cpu_avg cpu_max mem_used_avg swap_used_avg load1 root_free c_free net_rx_bps net_tx_bps disk_r_bps disk_w_bps'.split()
 RANGES = {'1h':3600, '24h':86400, '7d':604800, '30d':2592000}
 
@@ -65,6 +67,8 @@ class Store:
             CREATE TABLE IF NOT EXISTS events(ts REAL, kind TEXT, detail TEXT);
             CREATE INDEX IF NOT EXISTS event_time ON events(ts);
         """)
+        if self.db.execute('PRAGMA user_version').fetchone()[0] < 2:
+            self._migrate_alerts()
         self.ring = deque(maxlen=3600)
         self.batch = []
         self.prune_at = 0
@@ -114,15 +118,32 @@ class Store:
             buckets.setdefault(int((row['ts']-start)/width),[]).append(row)
         return [aggregate(group,group[0]['ts']+shift) for group in buckets.values()]
 
-    def firing(self):
-        open_ = {}
-        for ts, kind, detail in self.db.execute("SELECT ts,kind,detail FROM events WHERE kind LIKE 'alert_%' ORDER BY ts"):
-            title, _, text = detail.partition(' · ')
-            if kind == 'alert_fire':
-                open_[title] = (ts, text)
-            else:
-                open_.pop(title, None)
-        return open_
+    def _migrate_alerts(self):
+        ids = {r.title:r.id for r in RULES if r.id not in ONE_SHOT}
+        with self.db:
+            self.db.execute('BEGIN')
+            self.db.execute('CREATE TABLE open_alerts(id TEXT PRIMARY KEY, title TEXT, detail TEXT, since REAL)')
+            events = self.db.execute("SELECT ts,kind,detail FROM events WHERE kind LIKE 'alert_%' ORDER BY ts,rowid")
+            for ts, kind, detail in events:
+                title, _, text = detail.partition(' · ')
+                if title in ids:
+                    self._update_alert(kind,dict(id=ids[title],title=title,detail=text,since=ts))
+            self.db.execute('PRAGMA user_version=2')
+
+    def _update_alert(self, kind, item):
+        if kind=='alert_fire':
+            self.db.execute('INSERT OR REPLACE INTO open_alerts VALUES(:id,:title,:detail,:since)',item)
+        else:
+            self.db.execute('DELETE FROM open_alerts WHERE id=?',(item['id'],))
+
+    def alert(self, kind, item):
+        with self.db:
+            self.db.execute('INSERT INTO events VALUES(?,?,?)',(time.time(),kind,item['title']+' · '+item['detail']))
+            if item['id'] not in ONE_SHOT:
+                self._update_alert(kind,item)
+
+    def open_alerts(self):
+        return [dict(r) for r in self.db.execute('SELECT * FROM open_alerts')]
 
     def summary(self):
         rows = [r[0] for r in self.db.execute('SELECT ts FROM minutes ORDER BY ts')]

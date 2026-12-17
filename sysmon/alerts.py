@@ -1,14 +1,16 @@
 import logging
 import urllib.request
 from pathlib import Path
-from typing import NamedTuple
+from typing import Callable, Literal, NamedTuple
 
 
 class Rule(NamedTuple):
     id: str
     title: str
-    check: object
+    check: Callable
     for_seconds: int
+    clear: Callable | None = None
+    clear_seconds: int = 600
     severity: str = 'high'
 
 
@@ -19,7 +21,9 @@ def disk(mount):
                 free = d['free']/d['total']
                 return free < .1, f'{free:.1%} free'
         return False, ''
-    return check
+    def clear(s):
+        return any(d['mount']==mount and d['free']/d['total'] >= .11 for d in s['disks'])
+    return check, clear
 
 
 def failed(s):
@@ -32,12 +36,19 @@ def missing(s):
     return bool(names), ', '.join(names)
 
 
+c_drive, c_clear = disk('/mnt/c')
+root, root_clear = disk('/')
+ONE_SHOT = {'oom','back_online'}
+
 RULES = [
-    Rule('c_drive_low','Windows C: low space',disk('/mnt/c'),0),
-    Rule('root_low','Linux low space',disk('/'),0),
-    Rule('mem_high','Memory high',lambda s: (s['mem']['available'] < .1*s['mem']['total'],'Under 10% available'),300),
-    Rule('swap_high','Swap high',lambda s: (s['mem']['swap_used'] > .8*s['mem']['swap_total'],'Over 80% used'),300),
-    Rule('cpu_high','CPU high',lambda s: (s['cpu']['total'] > 95,'Over 95% used'),600),
+    Rule('c_drive_low','Windows C: low space',c_drive,0,c_clear),
+    Rule('root_low','Linux low space',root,0,root_clear),
+    Rule('mem_high','Memory high',lambda s: (s['mem']['available'] < .1*s['mem']['total'],'Under 10% available'),300,
+         lambda s: s['mem']['available'] > .12*s['mem']['total']),
+    Rule('swap_high','Swap high',lambda s: (s['mem']['swap_used'] > .8*s['mem']['swap_total'],'Over 80% used'),300,
+         lambda s: s['mem']['swap_used'] < .75*s['mem']['swap_total']),
+    Rule('cpu_high','CPU high',lambda s: (s['cpu']['total'] > 95,'Over 95% used'),600,
+         lambda s: s['cpu']['total'] < 90),
     Rule('failed_units','Failed units',failed,60),
     Rule('watched_down','Process missing',missing,60),
     Rule('oom','Out of memory',lambda s: (s['oom'],'Kernel killed a process'),0),
@@ -45,36 +56,67 @@ RULES = [
 ]
 
 
+class Status(NamedTuple):
+    phase: Literal['ok','pending','firing','clearing'] = 'ok'
+    since: float = 0
+    item: dict | None = None
+
+
 class Alerts:
     def __init__(self, rules=RULES):
         self.rules = rules
-        self.pending = {}
-        self.firing = {}
+        self.status = {r.id:Status() for r in rules}
 
-    def restore(self, open_):
-        for rule in self.rules:
-            if rule.title in open_ and rule.id not in ('oom','back_online'):
-                since, detail = open_[rule.title]
-                self.firing[rule.id] = dict(id=rule.id,title=rule.title,detail=detail,since=since,severity=rule.severity)
+    @property
+    def pending(self):
+        return [key for key,s in self.status.items() if s.phase=='pending']
+
+    @property
+    def firing(self):
+        return {key:s.item for key,s in self.status.items() if s.phase in ('firing','clearing')}
+
+    def restore(self, items):
+        rules = {r.id:r for r in self.rules}
+        for item in items:
+            key = item['id']
+            if key in rules and key not in ONE_SHOT:
+                self.status[key] = Status('firing',item['since'],dict(item,severity=rules[key].severity))
 
     def evaluate(self, state, now):
         changes = []
         for rule in self.rules:
             key = rule.id
+            status = self.status[key]
             active, detail = rule.check(state)
-            if active and key in self.firing:
-                self.firing[key]['detail'] = detail
-            elif active:
-                since = self.pending.setdefault(key,now)
-                if now-since >= rule.for_seconds:
-                    del self.pending[key]
-                    item = dict(id=key,title=rule.title,detail=detail,since=since,severity=rule.severity)
-                    self.firing[key] = item
-                    changes.append(('alert_fire', item))
-            if not active or key in ('oom','back_online'):
-                self.pending.pop(key,None)
-                if key in self.firing:
-                    changes.append(('alert_resolve', self.firing.pop(key)))
+            if status.phase in ('ok','pending'):
+                if not active:
+                    self.status[key] = Status()
+                    continue
+                since = status.since if status.phase=='pending' else now
+                if now-since < rule.for_seconds:
+                    self.status[key] = Status('pending',since)
+                    continue
+                item = dict(id=key,title=rule.title,detail=detail,since=since,severity=rule.severity)
+                changes.append(('alert_fire',item))
+                if key in ONE_SHOT:
+                    changes.append(('alert_resolve',item))
+                    self.status[key] = Status()
+                else:
+                    self.status[key] = Status('firing',now,item)
+                continue
+
+            item = status.item
+            if active:
+                self.status[key] = Status('firing',now,dict(item,detail=detail))
+            elif rule.clear and not rule.clear(state):
+                self.status[key] = Status('firing',now,item)
+            else:
+                since = status.since if status.phase=='clearing' else now
+                if now-since < rule.clear_seconds:
+                    self.status[key] = Status('clearing',since,item)
+                else:
+                    changes.append(('alert_resolve',item))
+                    self.status[key] = Status()
         return changes
 
 
