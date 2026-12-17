@@ -1,3 +1,6 @@
+import {processes} from './js/processes.js'
+import {storage,networkView} from './js/resources.js'
+import {logs,system} from './js/details.js'
 import {point} from './js/metrics.js'
 import {overview} from './js/overview.js'
 import {$, node, duration, percent, periods, alertRows} from './js/ui.js'
@@ -13,7 +16,7 @@ try {
 } catch {}
 
 let state, page, update, historyData
-const views = {overview}
+const views = {overview,processes,storage,network:networkView,logs,system}
 function health() {
   const {sample,snapshot,uptime,alerts,pending} = state
   const info = snapshot.info
@@ -58,7 +61,7 @@ function choose(next, enabled) {
 }
 
 function render(change) {
-  if (change==='mount') update = views[page]?.(state)
+  if (change==='mount') update = views[page](state,stop)
   update?.(state,historyData,change)
 }
 
@@ -135,5 +138,13 @@ events.addEventListener('snapshot',e => {
 events.addEventListener('alert',refresh)
 window.onresize = () => { if (state) render('resize') }
 matchMedia('(prefers-color-scheme:dark)').onchange = window.onresize
-setInterval(refresh,15000)
-setInterval(loadHistory,60000)
+const stateTimer = setInterval(refresh,15000)
+const historyTimer = setInterval(loadHistory,60000)
+
+function stop() {
+  clearInterval(stateTimer)
+  clearInterval(historyTimer)
+  events.close()
+  window.onhashchange = window.onresize = null
+  document.body.replaceChildren(node('main','Monitor is off. Run sysmon on in a terminal to turn it back on.','wrap panel'))
+}
