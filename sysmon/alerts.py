@@ -18,11 +18,13 @@ def disk(mount):
     def check(s):
         for d in s['disks']:
             if d['mount']==mount:
+                if not d['total']:
+                    raise ValueError(f'Unknown capacity for {mount}')
                 free = d['free']/d['total']
                 return free < .1, f'{free:.1%} free'
         return False, 'Mount removed'
     def clear(s):
-        return all(d['mount']!=mount or d['free']/d['total'] >= .11 for d in s['disks'])
+        return all(d['mount']!=mount or (d['total'] and d['free']/d['total'] >= .11) for d in s['disks'])
     return check, clear
 
 
@@ -39,7 +41,7 @@ def swap(s):
 
 
 def failed(s):
-    units = sum(s['failed_units'].values(),[])
+    units = [f'{scope}:{name}' for scope,names in s['failed_units'].items() for name in names]
     return frozenset(units), ', '.join(units) or 'No failed units'
 
 
@@ -80,6 +82,7 @@ class Alerts:
         self.rules = rules
         self.status = {r.id:Status() for r in rules}
         self.unknown_since = {}
+        self.logged = set()
 
     @property
     def pending(self):
@@ -101,47 +104,56 @@ class Alerts:
         changes = []
         for rule in self.rules:
             key = rule.id
-            status = self.status[key]
             try:
-                active, detail = rule.check(state)
-                recovered = not active and (not rule.clear or rule.clear(state))
-            except KeyError:
-                if status.phase in ('pending','clearing'):
+                self._evaluate(rule,state,now,changes)
+            except Exception:
+                if key not in self.logged:
+                    logging.exception('Alert rule %s unavailable',key)
+                    self.logged.add(key)
+                if self.status[key].phase in ('pending','clearing'):
                     self.unknown_since.setdefault(key,now)
-                continue
-            if key in self.unknown_since:
-                status = status._replace(since=status.since+now-self.unknown_since.pop(key))
-            members = active if isinstance(active,frozenset) else frozenset()
-            if status.phase in ('ok','pending'):
-                if not active:
-                    self.status[key] = Status()
-                    continue
-                since = status.since if status.phase=='pending' else now
-                if now-since < rule.for_seconds:
-                    self.status[key] = Status('pending',since)
-                    continue
-                item = dict(id=key,title=rule.title,detail=detail,since=since,severity=rule.severity,phase='firing')
-                changes.append(('alert_fire',item))
-                if key in ONE_SHOT:
-                    changes.append(('alert_resolve',item))
-                    self.status[key] = Status()
-                else:
-                    self.status[key] = Status('firing',now,item,members)
-                continue
-
-            item = dict(status.item,detail=detail,phase='clearing' if recovered else 'firing')
-            if not recovered:
-                if members - status.members:
-                    changes.append(('alert_fire',item))
-                self.status[key] = Status('firing',now,item,members)
-            else:
-                since = status.since if status.phase=='clearing' else now
-                if now-since < rule.clear_seconds:
-                    self.status[key] = Status('clearing',since,item,status.members)
-                else:
-                    changes.append(('alert_resolve',item))
-                    self.status[key] = Status()
         return changes
+
+    def _evaluate(self, rule, state, now, changes):
+        key = rule.id
+        status = self.status[key]
+        active, detail = rule.check(state)
+        recovered = not active and (not rule.clear or rule.clear(state))
+        if key in self.unknown_since:
+            status = status._replace(since=status.since+now-self.unknown_since.pop(key))
+        members = active if isinstance(active,frozenset) else frozenset()
+        if status.phase in ('ok','pending'):
+            if not active:
+                self.status[key] = Status()
+                return
+            since = status.since if status.phase=='pending' else now
+            if now-since < rule.for_seconds:
+                self.status[key] = Status('pending',since)
+                return
+            item = dict(id=key,title=rule.title,detail=detail,since=since,severity=rule.severity,phase='firing')
+            changes.append(('alert_fire',item))
+            if key in ONE_SHOT:
+                changes.append(('alert_resolve',item))
+                self.status[key] = Status()
+            else:
+                self.status[key] = Status('firing',now,item,members)
+            return
+
+        if members:
+            members |= status.members
+            detail = ', '.join(sorted(members))
+        item = dict(status.item,detail=detail,phase='clearing' if recovered else 'firing')
+        if not recovered:
+            if members - status.members:
+                changes.append(('alert_fire',item))
+            self.status[key] = Status('firing',now,item,members)
+        else:
+            since = status.since if status.phase=='clearing' else now
+            if now-since < rule.clear_seconds:
+                self.status[key] = Status('clearing',since,item,status.members)
+            else:
+                changes.append(('alert_resolve',item))
+                self.status[key] = Status()
 
 
 def oom_count():
