@@ -141,16 +141,20 @@ export function chart(container) {
     const span = Math.max(max-min,max*.06,.01)
     const base = 10**Math.floor(Math.log10(span/3))
     const step = [1,2,2.5,5,10].map(n=>n*base).find(n=>n*3>=span)
-    const low = Math.max(0,Math.floor(min/step)*step)
-    const high = low + step*(max>low+3*step ? 4 : 3)
-    const labels = Array.from({length:Math.round((high-low)/step)+1},(_,i)=>metric.axis(low+i*step,step))
+    const floor = Math.max(0,Math.floor(min/step)*step)
+    const low = metric.percent ? Math.min(floor,100-step) : floor
+    const ceiling = low + step*(max>low+3*step ? 4 : 3)
+    const high = metric.percent ? Math.min(100,ceiling) : ceiling
+    const intervals = Math.ceil((high-low)/step)
+    const tick = (high-low)/intervals
+    const labels = Array.from({length:intervals+1},(_,i)=>metric.axis(low+i*tick,tick))
     const right = w-Math.max(...labels.map(l=>ctx.measureText(l).width))-16
     const x = ts => 4+(right-4)*(ts-ticks[0])/Math.max(1,ticks.at(-1)-ticks[0])
     const y = v => 12+h*(high-v)/(high-low)
     ctx.fillStyle = color('faint')
     ctx.textAlign = 'right'
     labels.forEach((label,i) => {
-      const top = Math.round(y(low+i*step))+.5
+      const top = Math.round(y(low+i*tick))+.5
       ctx.strokeStyle = color('line')
       ctx.beginPath()
       ctx.moveTo(0,top)

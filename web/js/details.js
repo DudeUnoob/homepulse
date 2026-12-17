@@ -64,7 +64,7 @@ export function logs() {
     filter()
     const failed = state.snapshot.failed_units
     facts('checks',{'System units':failed?.system.join(', ') || 'None','User units':failed?.user.join(', ') || 'None',
-      'OOM alerts in history':state.history.filter(e=>e.kind==='alert_fire' && e.detail.startsWith('Out of memory ·')).length})
+      'OOM kills since boot':state.oom_kills})
   }
 }
 

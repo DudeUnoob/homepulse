@@ -105,3 +105,22 @@ class Routes(unittest.TestCase):
                 listener = server(self.app,0)
                 self.addCleanup(listener.server_close)
                 self.assertEqual(listener.allowed_hosts,{'localhost','127.0.0.1','proxy.test'})
+
+    def test_oom_kills_since_boot(self):
+        with patch('sysmon.__main__.oom_count',return_value=47):
+            self.app.publish('sample',Fast()())
+        self.conn.request('GET','/api/state')
+        self.assertEqual(json.load(self.conn.getresponse())['oom_kills'],47)
+
+    def test_unknown_range(self):
+        self.conn.request('GET','/api/history?range=2y')
+        self.assertEqual(self.conn.getresponse().status,400)
+
+    def test_javascript_modules(self):
+        self.conn.request('GET','/js/ui.js')
+        response = self.conn.getresponse()
+        self.assertEqual(response.status,200)
+        self.assertEqual(response.headers.get_content_type(),'text/javascript')
+        self.assertTrue(response.read())
+        self.conn.request('GET','/js/nope.js')
+        self.assertEqual(self.conn.getresponse().status,404)

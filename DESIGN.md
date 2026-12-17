@@ -81,13 +81,14 @@ Target steady state: about 0.5 MB in total, flat, whatever the uptime.
 - Rollup is idempotent and catches up: on every minute flush and at startup, every complete hour after the newest
   `hours` row (bounded to 60 days back) is computed from what exists and written with `INSERT OR REPLACE`.
   A laptop that was off for two days gets its hours filled as down/paused on the next start.
-- Pruning runs hourly after rollup and only deletes minutes whose hour is already in `hours`; then
-  `PRAGMA wal_checkpoint(TRUNCATE)`.
+- Writing a minute into an existing hour rebuilds that hour in the same transaction.
+  Hourly pruning drops rolled-up minutes after 48 hours and all minutes after 60 days.
+  It then runs `PRAGMA wal_checkpoint(TRUNCATE)`.
 - `events(ts, kind, detail)`: kinds `start`, `stop`, `alert_fire`, `alert_resolve`, `oom`. **Kept 30 days.**
 - `open_alerts(id PRIMARY KEY, title, detail, since)`: the firing set, written on fire and deleted on resolve, so it
   survives restarts and events pruning (an alert firing for 40 days must not re-notify after a restart).
 - History reads: `1h` from the ring; `24h` from `minutes`; `7d` and `30d` from `hours` plus the current partial hour
-  rolled from `minutes`. `period=previous` reads the window before, from the same tier.
+  rolled from `minutes`. Previous periods use the tiers in the HTTP section.
 - Uptime summary reads only the 48 h of minutes plus `hours`; nothing scans a whole table per request.
 
 ## Uptime model
@@ -133,9 +134,26 @@ watched = ["t3", "nginx", "tailscaled"]
 
 ## HTTP
 
+Every request requires a single `Host` header. The server ignores the port and accepts
+`localhost`, `127.0.0.1`, the laptop's tailnet DNS name and names in the optional
+`allowed_hosts` array in `~/.config/sysmon/config.toml`. At startup the server reads
+`Self.DNSName` from `tailscale status --json` with a three-second timeout and strips
+the trailing dot. If discovery fails, the other names still work.
+The server rejects other hosts with HTTP 421 and an empty body.
+
 - `GET /`: dashboard (static from `web/`).
-- `GET /api/state`: latest sample + snapshot + firing alerts + uptime summary + last 200 journal errors.
-- `GET /api/history?range=1h|24h|7d|30d`: 1 h comes from the ring buffer (downsampled to ≤ 900 points), the rest from `minutes` (bucketed to ≤ 900 points).
+- `GET /api/state` returns the latest sample, snapshot, alerts, uptime, recent errors and
+  `oom_kills`, the kernel count since boot. Each open alert has a `phase` of `firing` or
+  `clearing`. Only firing alerts count toward the issue total.
+  `uptime.days` lists the last 30 laptop-local dates in order, oldest first.
+  Each entry includes `date` (YYYY-MM-DD), `day` (local midnight in Unix seconds)
+  and minutes `up`, `down` and `paused`.
+- `GET /api/history?range=1h|24h|7d|30d[&period=previous]` returns points in time order.
+  The live `1h` view groups up to four ring samples. Its previous period reads individual
+  `minutes` rows. Both `24h` periods group `minutes` in two-minute buckets.
+  Both `7d` and `30d` read complete `hours` from hour-aligned windows.
+  The current view also includes the partial hour from minutes and the live batch.
+  Previous periods end at the current window's start and shift timestamps forward for comparison.
 - `GET /api/stream`: Server-Sent Events, one `sample` event per fast tick, `snapshot` events when slow collectors refresh, `alert` events on transitions. Its open/close drives "viewer connected".
 - `POST /api/off`: see lifecycle.
 

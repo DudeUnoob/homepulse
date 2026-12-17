@@ -20,11 +20,14 @@ export function storage(state) {
       const disk = sample.disks.find(d=>d.mount===mount)
       track.hidden = !disk
       if (disk) {
-        const used = 100-disk.free*100/disk.total
+        const used = disk.used*100/disk.total
         amount.replaceChildren(node('strong',gib(disk.free)+' free'),' of '+gib(disk.total))
         track.firstChild.style.width = used+'%'
-        stats.replaceChildren(node('span',percent(used)+' used'),node('span',percent(100-used)+' free'))
-      } else amount.textContent = 'Unavailable'
+        stats.replaceChildren(node('span',percent(used)+' used'),node('span',percent(disk.free*100/disk.total)+' free'))
+      } else {
+        amount.textContent = 'Unavailable'
+        stats.replaceChildren()
+      }
       if (['history','mount','resize'].includes(change)) plot(free[i],history)
     }
   })

@@ -40,7 +40,7 @@ class Monitor:
     def state(self):
         return dict(sample=self.sample,snapshot=self.snapshot.copy(),alerts=list(self.alerts.firing.values()),
                     pending=self.alerts.pending,uptime=self.store.summary(),errors=list(self.errors),
-                    history=self.store.alerts())
+                    history=self.store.alerts(),oom_kills=self.oom)
 
     def broadcast(self, event, data):
         if not self.clients:

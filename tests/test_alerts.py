@@ -159,3 +159,21 @@ class Rules(unittest.TestCase):
         self.assertTrue(app.notifications.empty())
         self.assertEqual([e['kind'] for e in app.store.alerts()],['alert_fire'])
         self.assertEqual(app.store.open_alerts()[0]['id'],'hot')
+
+    def test_reactivation_while_clearing_is_quiet(self):
+        alerts = Alerts([Rule('hot','Hot',lambda x:(x,'detail'),0)])
+        alerts.evaluate(True,0)
+        alerts.evaluate(False,1)
+        self.assertEqual(alerts.evaluate(True,10),[])
+        self.assertEqual(alerts.firing['hot']['phase'],'firing')
+
+    def test_one_shot_fires_twice_without_open_alert(self):
+        store = Store(':memory:')
+        self.addCleanup(store.db.close)
+        alerts = Alerts([r for r in RULES if r.id=='oom'])
+        for ts in (1,2):
+            events = alerts.evaluate(dict(oom=True),ts)
+            self.assertEqual([k for k,_ in events],['alert_fire','alert_resolve'])
+            for kind,item in events:
+                store.alert(kind,item)
+                self.assertEqual(store.open_alerts(),[])
