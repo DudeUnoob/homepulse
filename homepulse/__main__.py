@@ -1,5 +1,6 @@
 import json
 import logging
+import platform
 import queue
 import signal
 import sys
@@ -58,7 +59,7 @@ class Monitor:
         snapshot = dict(apt_upgradable=None,procs_top_cpu=[],procs_top_mem=[],listening=[],sessions=[])
         for fields in self.snapshots.values():
             snapshot.update(fields)
-        return dict(sample=self.sample,snapshot=snapshot,stale=self.stale(),alerts=list(self.alerts.firing.values()),
+        return dict(name=self.config.get("name") or platform.node(),sample=self.sample,snapshot=snapshot,stale=self.stale(),alerts=list(self.alerts.firing.values()),
                     pending=self.alerts.pending,uptime=self.store.summary(),errors=list(self.errors),
                     history=self.store.alerts(),oom_kills=self.oom)
 
@@ -79,7 +80,7 @@ class Monitor:
         if message not in self.storage_failures:
             self.storage_failures[message] = now
             logging.exception('Storage failure')
-            self.errors.append(dict(ts=time.time(),unit='sysmon',message=message))
+            self.errors.append(dict(ts=time.time(),unit='homepulse',message=message))
 
     def persist(self, limit=50):
         for _ in range(min(limit,len(self.unsaved))):
@@ -139,14 +140,14 @@ class Monitor:
 
 def main():
     home = Path.home()
-    config = tomllib.loads((home/'.config/sysmon/config.toml').read_text())
+    config = tomllib.loads((home/'.config/homepulse/config.toml').read_text())
     if sys.argv[1:]==['test-alert']:
         ok = notify(config,'alert_fire',dict(title='Test',detail='Notifications are working',severity='high'))
         sys.exit(0 if ok else 1)
-    folder = home/'.local/share/sysmon'
+    folder = home/'.local/share/homepulse'
     folder.mkdir(parents=True,exist_ok=True,mode=0o700)
-    app = Monitor(config,folder/'sysmon.db')
-    http = server(app,config['port'])
+    app = Monitor(config,folder/'homepulse.db')
+    http = server(app,config.get('port',8787))
     stop = threading.Event()
     signal.signal(signal.SIGTERM,lambda *_: stop.set())
     for fn,args in [(journal,(app.errors,)), (app.send,()),

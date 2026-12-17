@@ -1,7 +1,7 @@
 {
-  "name": "sysmon",
-  "short_name": "sysmon",
-  "description": "Live health of the WSL control plane",
+  "name": "homepulse",
+  "short_name": "homepulse",
+  "description": "Live health of your Linux machine",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#0d0e11",

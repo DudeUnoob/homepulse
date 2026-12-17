@@ -21,7 +21,7 @@ const views = {overview,processes,storage,network:networkView,logs,system}
 function health() {
   const {sample,snapshot,uptime,alerts} = state
   const info = snapshot.info
-  $('host').textContent = info?.hostname || 'WSL'
+  $('host').textContent = state.name || info?.hostname || '…'
   const count = alerts.filter(a=>a.phase==='firing').length
   const watching = [...state.pending.map(id=>titles[id] || id),...(state.stale || []).map(name=>name+' stale')]
   const icon = node('span',count || watching.length ? '!' : '✓','status')
@@ -226,5 +226,5 @@ function stop() {
   clearInterval(historyTimer)
   events.close()
   window.onhashchange = window.onresize = theme.onchange = null
-  document.body.replaceChildren(node('main','Monitor is off. Run sysmon on in a terminal to turn it back on.','wrap panel'))
+  document.body.replaceChildren(node('main','Monitor is off. Run homepulse on in a terminal to turn it back on.','wrap panel'))
 }

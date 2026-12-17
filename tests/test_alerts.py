@@ -3,8 +3,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from sysmon.alerts import Alerts, RULES, Rule, request
-from sysmon.store import Store
+from homepulse.alerts import Alerts, RULES, Rule, request
+from homepulse.store import Store
 
 
 class Rules(unittest.TestCase):
@@ -113,13 +113,13 @@ class Rules(unittest.TestCase):
         with TemporaryDirectory() as folder:
             path = Path(folder)/'db'
             rule = Rule('low','Low',lambda x:(x,'9% free'),0)
-            with patch('sysmon.store.time.time',return_value=0):
+            with patch('homepulse.store.time.time',return_value=0):
                 first = Store(path)
                 for kind, item in Alerts([rule]).evaluate(True,0):
                     first.alert(kind,item)
                 self.assertEqual(len(first.alerts()),1)
                 first.db.close()
-            with patch('sysmon.store.time.time',return_value=40*86400):
+            with patch('homepulse.store.time.time',return_value=40*86400):
                 second = Store(path)
             self.assertEqual(second.alerts(),[])
             again = Alerts([rule])
@@ -179,11 +179,11 @@ class Rules(unittest.TestCase):
         self.assertEqual(a.evaluate(state,1),[])
         self.assertEqual([k for k,_ in a.evaluate(state,601)],['alert_resolve']*2)
 
-    @patch('sysmon.__main__.oom_count',return_value=0)
+    @patch('homepulse.__main__.oom_count',return_value=0)
     def test_storage_failures_do_not_drop_or_repeat_alerts(self, count):
         import queue
-        from sysmon.__main__ import Monitor
-        from sysmon.collect import Fast
+        from homepulse.__main__ import Monitor
+        from homepulse.collect import Fast
         app = Monitor({},':memory:')
         self.addCleanup(app.store.db.close)
         app.alerts = Alerts([Rule('hot','Hot',lambda s:(True,'hot'),0)])
@@ -194,7 +194,7 @@ class Rules(unittest.TestCase):
              patch.object(app.store,'alert',side_effect=OSError('full')), self.assertLogs(level='ERROR'):
             app.publish('sample',sample)
         self.assertTrue(app.ready.is_set())
-        self.assertEqual(app.errors[-1]['unit'],'sysmon')
+        self.assertEqual(app.errors[-1]['unit'],'homepulse')
         self.assertIn(b'event: sample',client.get_nowait())
         self.assertIn(b'alert_fire',client.get_nowait())
         self.assertEqual(app.notifications.get_nowait()[0],'alert_fire')
@@ -226,12 +226,12 @@ class Rules(unittest.TestCase):
 
 class FinalPass(unittest.TestCase):
     def test_oom_read_failure_keeps_rules_running(self):
-        from sysmon.__main__ import Monitor
-        from sysmon.collect import Fast
+        from homepulse.__main__ import Monitor
+        from homepulse.collect import Fast
         app = Monitor({'notifications': False},':memory:')
         self.addCleanup(app.store.db.close)
         app.alerts = Alerts([Rule('hot','Hot',lambda s:(True,'hot'),0)])
-        with patch('sysmon.__main__.oom_count',side_effect=OSError('gone')):
+        with patch('homepulse.__main__.oom_count',side_effect=OSError('gone')):
             app.publish('sample',Fast()())
         self.assertIn('hot',app.alerts.firing)
 

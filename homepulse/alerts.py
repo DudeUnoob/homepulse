@@ -165,7 +165,7 @@ def oom_count():
 
 def request(config, kind, item):
     firing = kind=='alert_fire'
-    headers = {'Title': ('sysmon: ' if firing else 'Resolved: ')+item['title'],
+    headers = {'Title': ('homepulse: ' if firing else 'Resolved: ')+item['title'],
                'Priority': item['severity'] if firing else 'default',
                'Tags': 'warning' if firing else 'white_check_mark'}
     return urllib.request.Request(config['ntfy_url'].rstrip('/')+'/'+config['ntfy_topic'],

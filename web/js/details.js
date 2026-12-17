@@ -76,7 +76,7 @@ export function system(state,stop) {
       <dialog aria-labelledby="confirm-title">
         <h2 id="confirm-title">Turn off monitor?</h2>
         <p>This stops monitoring and alerts, disables startup, and removes the Tailscale URL. Your history stays on disk.</p>
-        <p>To turn it back on, run <code>sysmon on</code> in a terminal.</p>
+        <p>To turn it back on, run <code>homepulse on</code> in a terminal.</p>
         <div class="actions"><button id="cancel" autofocus>Cancel</button><button id="confirm" class="danger">Turn off monitor</button></div>
         <p class="bad" role="alert" id="failure" hidden>Could not turn off the monitor.</p>
       </dialog>
@@ -88,7 +88,7 @@ export function system(state,stop) {
     const confirm = $('confirm')
     confirm.disabled = true
     try {
-      await api('off',{method:'POST',headers:{'X-Sysmon-Action':'off'}},202)
+      await api('off',{method:'POST',headers:{'X-Homepulse-Action':'off'}},202)
       stop()
     } catch {
       confirm.disabled = false
@@ -100,7 +100,7 @@ export function system(state,stop) {
     if (info && !['history','sample'].includes(change)) {
       facts('machine',{Hostname:info.hostname,OS:info.os,Kernel:info.kernel,'CPU model':info.cpu_model,
         Cores:sample.cpu.per_core.length,RAM:gib(sample.mem.total),Swap:gib(sample.mem.swap_total),
-        'Boot time':time(info.boot_time,true),'WSL uptime':duration(sample.ts-info.boot_time),
+        'Boot time':time(info.boot_time,true),'System uptime':duration(sample.ts-info.boot_time),
         IPs:info.ips.join(', '),'Tailscale IP':info.tailscale_ip,'Pending apt updates':snapshot.apt_upgradable,
         'Logged-in sessions':snapshot.sessions.join(', ') || 'None'})
     }

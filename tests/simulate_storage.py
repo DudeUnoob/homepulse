@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from sysmon.store import DAY, Store
+from homepulse.store import DAY, Store
 
 
 def sample(ts, n):
@@ -20,11 +20,11 @@ def sample(ts, n):
 
 
 def simulate(folder):
-    path = Path(folder)/'sysmon.db'
+    path = Path(folder)/'homepulse.db'
     wal = Path(str(path)+'-wal')
     start = now = 20_000*DAY
     peak = 0
-    with patch('sysmon.store.time.time',new=lambda: now):
+    with patch('homepulse.store.time.time',new=lambda: now):
         store = Store(path)
         for n in range(60*1440):
             now = start+n*60

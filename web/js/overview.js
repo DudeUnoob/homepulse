@@ -104,6 +104,6 @@ export function overview(state) {
       }
     })
     document.querySelector('.low').hidden = !state.alerts.some(a=>a.id==='c_drive_low' && a.phase==='firing')
-    $('cost').textContent = 'sysmon itself: '+sample.self.cpu_pct.toFixed(1)+'% CPU · '+Math.round(sample.self.rss/1e6)+' MB'
+    $('cost').textContent = 'homepulse itself: '+sample.self.cpu_pct.toFixed(1)+'% CPU · '+Math.round(sample.self.rss/1e6)+' MB'
   }
 }

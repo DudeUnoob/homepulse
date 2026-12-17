@@ -109,11 +109,11 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if self.path != '/api/off':
             return self.send_error(404)
-        if self.headers.get('X-Sysmon-Action') != 'off':
+        if self.headers.get('X-Homepulse-Action') != 'off':
             return self.send_error(403)
         self.reply({},code=202)
         self.wfile.flush()
-        subprocess.run(['systemd-run','--user','--collect','--no-block',ROOT/'bin/sysmon','off'],check=True)
+        subprocess.run(['systemd-run','--user','--collect','--no-block',ROOT/'bin/homepulse','off'],check=True)
 
 
 class Server(ThreadingHTTPServer):
@@ -127,7 +127,7 @@ class Server(ThreadingHTTPServer):
 
 
 def server(app, port):
-    http = Server(('127.0.0.1',port), Handler)
+    http = Server((app.config.get('bind','127.0.0.1'),port), Handler)
     http.app = app
     http.refresh_hosts(force=True)
     return http

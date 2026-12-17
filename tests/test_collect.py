@@ -1,5 +1,5 @@
 import unittest
-from sysmon.collect import memory, network, cpu_rows, cpu_percent
+from homepulse.collect import memory, network, cpu_rows, cpu_percent
 
 
 class Parsers(unittest.TestCase):

@@ -1,6 +1,6 @@
 import unittest
 from unittest.mock import patch
-from sysmon.store import aggregate, FIELDS, Store, uptime
+from homepulse.store import aggregate, FIELDS, Store, uptime
 
 
 class Storage(unittest.TestCase):
@@ -32,7 +32,7 @@ class Storage(unittest.TestCase):
         self.addCleanup(db.db.close)
         db.ring.append({'ts':119})
         db.batch.append(db.ring[-1])
-        with patch('sysmon.store.time.time',return_value=121):
+        with patch('homepulse.store.time.time',return_value=121):
             self.assertEqual(db.summary()['24h'],100)
 
 
@@ -40,7 +40,7 @@ class HourlyStorage(unittest.TestCase):
     def setUp(self):
         self.now = 0
         for name in ('time','monotonic'):
-            clock = patch('sysmon.store.time.'+name,new=lambda: self.now)
+            clock = patch('homepulse.store.time.'+name,new=lambda: self.now)
             clock.start()
             self.addCleanup(clock.stop)
         self.store = Store(':memory:')
@@ -100,7 +100,7 @@ class HourlyStorage(unittest.TestCase):
         self.assertEqual([p['ts'] for p in self.store.history('1h')],[29])
 
     def test_rollup_ignores_before_first_sample_and_tracks_events_inside_gaps(self):
-        from sysmon.store import rollup
+        from homepulse.store import rollup
         rows = [dict(ts=ts,**dict.fromkeys(FIELDS,value)) for ts,value in [(600,3),(660,5)]]
         row = rollup(rows,[(700,'stop'),(901,'start')],0,600)
         self.assertEqual((row['cpu_avg'],row['cpu_max']),(4,5))

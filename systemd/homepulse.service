@@ -1,10 +1,10 @@
 [Unit]
-Description=Private WSL health monitor
+Description=homepulse Linux health monitor
 
 [Service]
 Type=simple
 WorkingDirectory=@ROOT@
-ExecStart=/usr/bin/python3 -m sysmon
+ExecStart=@PYTHON@ -m homepulse
 Restart=on-failure
 RestartSec=3
 CPUQuota=5%

@@ -4,9 +4,9 @@ import threading
 import unittest
 from unittest.mock import patch
 
-from sysmon.__main__ import Monitor
-from sysmon.collect import Fast
-from sysmon.server import server
+from homepulse.__main__ import Monitor
+from homepulse.collect import Fast
+from homepulse.server import server
 
 
 class Routes(unittest.TestCase):
@@ -14,7 +14,7 @@ class Routes(unittest.TestCase):
         self.app = Monitor({'notifications': False,'allowed_hosts':['proxy.test']}, ':memory:')
         self.addCleanup(self.app.store.db.close)
         self.app.publish('sample', Fast()())
-        with patch('sysmon.server.subprocess.check_output',return_value=b'{"Self":{"DNSName":"laptop.tail.net."}}'):
+        with patch('homepulse.server.subprocess.check_output',return_value=b'{"Self":{"DNSName":"laptop.tail.net."}}'):
             listener = server(self.app, 0)
         self.listener = listener
         self.addCleanup(listener.server_close)
@@ -36,7 +36,7 @@ class Routes(unittest.TestCase):
 
     def test_stale_collectors_pause_alerts(self):
         sample = Fast()()
-        with patch('sysmon.__main__.time.monotonic') as clock:
+        with patch('homepulse.__main__.time.monotonic') as clock:
             clock.return_value = 0
             self.app.publish('services',dict(failed_units={'user':['x']},watched=[]))
             self.app.publish('disks',[dict(mount='/',free=5,total=100)])
@@ -54,7 +54,7 @@ class Routes(unittest.TestCase):
             self.assertEqual(self.app.state()['stale'],['services'])
 
     def test_storage_error_throttle(self):
-        with patch('sysmon.__main__.time.monotonic') as clock, self.assertLogs(level='ERROR'):
+        with patch('homepulse.__main__.time.monotonic') as clock, self.assertLogs(level='ERROR'):
             for clock.return_value, message in [(0,'full'),(1,'locked'),(59,'full'),(60,'full')]:
                 self.app.storage_error(OSError(message))
         self.assertEqual([e['message'] for e in self.app.errors],
@@ -81,7 +81,7 @@ class Routes(unittest.TestCase):
         db = self.app.store.db
         now = 3 * 86400
         for name, seconds in [('1h',3600), ('24h',86400)]:
-            with self.subTest(name=name), patch('sysmon.store.time.time', return_value=now):
+            with self.subTest(name=name), patch('homepulse.store.time.time', return_value=now):
                 db.execute('DELETE FROM minutes')
                 db.executemany('INSERT INTO minutes(ts,cpu_avg) VALUES (?,?)',
                     [(now-offset,offset) for offset in (2*seconds+60,2*seconds,seconds+60,seconds,60)])
@@ -106,12 +106,12 @@ class Routes(unittest.TestCase):
             response = self.conn.getresponse()
             self.assertEqual((response.status, response.getheader('Content-Type')), (200, mime))
             self.assertTrue(response.read().startswith(magic))
-        self.conn.request('GET', '/icons/../sysmon/server.py')
+        self.conn.request('GET', '/icons/../homepulse/server.py')
         response = self.conn.getresponse(); response.read()
         self.assertEqual(response.status, 404)
 
     def test_off_requires_header(self):
-        with patch('sysmon.server.subprocess.run') as run:
+        with patch('homepulse.server.subprocess.run') as run:
             self.conn.request('POST', '/api/off')
             self.assertEqual(self.conn.getresponse().status, 403)
             run.assert_not_called()
@@ -128,20 +128,20 @@ class Routes(unittest.TestCase):
                 response.read()
                 self.assertEqual(response.status,200)
 
-    @patch('sysmon.server.subprocess.run')
+    @patch('homepulse.server.subprocess.run')
     def test_disallowed_hosts_never_stop_monitor(self, run):
         for method,path in [('GET','/api/state'),('GET','/'),('POST','/api/off')]:
             for host in ('evil.example','localhost@evil.example','localhost:80@evil.example','laptop.tail.net.evil',''):
                 with self.subTest(method=method,host=host):
-                    self.conn.request(method,path,headers={'Host':host,'X-Sysmon-Action':'off'})
+                    self.conn.request(method,path,headers={'Host':host,'X-Homepulse-Action':'off'})
                     response = self.conn.getresponse()
                     self.assertEqual((response.status,response.read()),(421,b''))
         run.assert_not_called()
 
     def test_allowed_post(self):
         called = threading.Event()
-        with patch('sysmon.server.subprocess.run',side_effect=lambda *a,**kw: called.set()):
-            self.conn.request('POST','/api/off',headers={'Host':'laptop.tail.net:8443','X-Sysmon-Action':'off'})
+        with patch('homepulse.server.subprocess.run',side_effect=lambda *a,**kw: called.set()):
+            self.conn.request('POST','/api/off',headers={'Host':'laptop.tail.net:8443','X-Homepulse-Action':'off'})
             response = self.conn.getresponse()
             response.read()
             self.assertEqual(response.status,202)
@@ -151,7 +151,7 @@ class Routes(unittest.TestCase):
         app = Monitor({'notifications': False}, ':memory:')
         self.addCleanup(app.store.db.close)
         app.publish('sample', Fast()())
-        with patch('sysmon.server.subprocess.check_output',side_effect=FileNotFoundError()):
+        with patch('homepulse.server.subprocess.check_output',side_effect=FileNotFoundError()):
             listener = server(app, 0)
         self.addCleanup(listener.server_close)
         threading.Thread(target=listener.serve_forever, args=(.01,), daemon=True).start()
@@ -163,7 +163,7 @@ class Routes(unittest.TestCase):
             response = conn.getresponse(); response.read()
             return response.status
         late = b'{"Self":{"DNSName":"late.tail.net."}}'
-        with patch('sysmon.server.subprocess.check_output',return_value=late) as check:
+        with patch('homepulse.server.subprocess.check_output',return_value=late) as check:
             self.assertEqual(get(),421)
             check.assert_not_called()
             listener.hosts_checked -= 60
@@ -171,7 +171,7 @@ class Routes(unittest.TestCase):
             self.assertEqual(check.call_count,1)
 
     def test_tailnet_name_survives_failure_until_renamed(self):
-        with patch('sysmon.server.subprocess.check_output',side_effect=[
+        with patch('homepulse.server.subprocess.check_output',side_effect=[
                 OSError(),b'{"Self":{"DNSName":""}}',b'{"Self":{"DNSName":"new.tail.net."}}']):
             for host in ['laptop.tail.net','laptop.tail.net','new.tail.net']:
                 self.listener.refresh_hosts(force=True)
@@ -184,13 +184,13 @@ class Routes(unittest.TestCase):
     def test_tailnet_discovery_failure(self):
         import subprocess
         for error in (FileNotFoundError(),subprocess.TimeoutExpired('tailscale',3),ValueError()):
-            with patch('sysmon.server.subprocess.check_output',side_effect=error):
+            with patch('homepulse.server.subprocess.check_output',side_effect=error):
                 listener = server(self.app,0)
                 self.addCleanup(listener.server_close)
                 self.assertEqual(listener.allowed_hosts,{'localhost','127.0.0.1','proxy.test'})
 
     def test_oom_kills_since_boot(self):
-        with patch('sysmon.__main__.oom_count',return_value=47):
+        with patch('homepulse.__main__.oom_count',return_value=47):
             self.app.publish('sample',Fast()())
         self.conn.request('GET','/api/state')
         self.assertEqual(json.load(self.conn.getresponse())['oom_kills'],47)
