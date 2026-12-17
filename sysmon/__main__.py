@@ -10,7 +10,7 @@ from collections import deque
 from pathlib import Path
 
 from .alerts import Alerts, notify, oom_count
-from .collect import journal, schedule
+from .collect import collectors, journal, schedule
 from .server import server
 from .store import Store
 
@@ -28,8 +28,12 @@ class Monitor:
         self.notifications = queue.Queue()
         self.sample = {}
         self.disks = None
-        self.unsaved = deque()
-        self.snapshot = dict(apt_upgradable=None,procs_top_cpu=[],procs_top_mem=[],listening=[],sessions=[])
+        self.unsaved = deque(maxlen=500)
+        self.storage_failures = {}
+        self.collectors = collectors(config.get('watched',[]),self.publish)
+        self.started = time.monotonic()
+        self.last_success = {}
+        self.snapshots = {}
         self.oom = oom_count()
         self.ready = threading.Event()
 
@@ -37,8 +41,21 @@ class Monitor:
         while True:
             notify(self.config,*self.notifications.get())
 
+    def stale(self):
+        now = time.monotonic()
+        stale = []
+        for collector in self.collectors:
+            interval = collector.interval(bool(self.clients))
+            last = self.last_success.get(collector.name,self.started)
+            if interval and now-last > 3*interval:
+                stale.append(collector.name)
+        return stale
+
     def state(self):
-        return dict(sample=self.sample,snapshot=self.snapshot.copy(),alerts=list(self.alerts.firing.values()),
+        snapshot = dict(apt_upgradable=None,procs_top_cpu=[],procs_top_mem=[],listening=[],sessions=[])
+        for fields in self.snapshots.values():
+            snapshot.update(fields)
+        return dict(sample=self.sample,snapshot=snapshot,stale=self.stale(),alerts=list(self.alerts.firing.values()),
                     pending=self.alerts.pending,uptime=self.store.summary(),errors=list(self.errors),
                     history=self.store.alerts(),oom_kills=self.oom)
 
@@ -53,11 +70,16 @@ class Monitor:
                 pass
 
     def storage_error(self, error):
-        logging.exception('Storage failure')
-        self.errors.append(dict(ts=time.time(),unit='sysmon',message=f'Storage failure: {error}'))
+        now = time.monotonic()
+        message = f'Storage failure: {error}'
+        self.storage_failures = {m:t for m,t in self.storage_failures.items() if now-t < 60}
+        if message not in self.storage_failures:
+            self.storage_failures[message] = now
+            logging.exception('Storage failure')
+            self.errors.append(dict(ts=time.time(),unit='sysmon',message=message))
 
     def persist(self):
-        while self.unsaved:
+        for _ in range(min(50,len(self.unsaved))):
             kind,item,ts = self.unsaved[0]
             try:
                 self.store.alert(kind,item,ts)
@@ -68,33 +90,44 @@ class Monitor:
 
     def publish(self, name, data):
         with self.lock:
+            self.last_success[name] = time.monotonic()
             if name=='disks':
                 self.disks = data
             elif name=='sample':
                 self.sample = dict(data,disks=self.disks or [])
+                try:
+                    self.store.add(self.sample)
+                except Exception as error:
+                    self.storage_error(error)
+                self.broadcast('sample',self.sample)
+                self.ready.set()
                 count = oom_count()
                 oom = count > self.oom
                 self.oom = count
-                state = dict(data,**self.snapshot,oom=oom,gap=self.store.gap)
-                if self.disks is not None:
+                state = dict(data,oom=oom,gap=self.store.gap)
+                stale = self.stale()
+                for source, fields in self.snapshots.items():
+                    if source not in stale:
+                        state.update(fields)
+                if self.disks is not None and 'disks' not in stale:
                     state['disks'] = self.disks
                 self.store.gap = 0
                 for kind,item in self.alerts.evaluate(state,data['ts']):
+                    if len(self.unsaved)==self.unsaved.maxlen:
+                        dropped,old,ts = self.unsaved[0]
+                        logging.error('Dropping unsaved %s for %s at %s',dropped,old['id'],ts)
                     self.unsaved.append((kind,item,data['ts']))
                     self.broadcast('alert',dict(kind=kind,**item))
                     if self.config.get('notifications',True):
                         self.notifications.put((kind,item))
-                self.broadcast('sample',self.sample)
-                self.ready.set()
                 self.persist()
-                try:
-                    if oom:
+                if oom:
+                    try:
                         self.store.event('oom',str(count))
-                    self.store.add(self.sample)
-                except Exception as error:
-                    self.storage_error(error)
+                    except Exception as error:
+                        self.storage_error(error)
             else:
-                self.snapshot.update(data)
+                self.snapshots[name] = data
                 self.broadcast('snapshot',data)
 
 
@@ -111,7 +144,7 @@ def main():
     stop = threading.Event()
     signal.signal(signal.SIGTERM,lambda *_: stop.set())
     for fn,args in [(journal,(app.errors,)), (app.send,()),
-                    (schedule,(config['watched'],lambda: bool(app.clients),app.wake,app.publish))]:
+                    (schedule,(app.collectors,lambda: bool(app.clients),app.wake,app.publish))]:
         threading.Thread(target=fn,args=args,daemon=True).start()
     app.ready.wait(5)
     threading.Thread(target=http.serve_forever,daemon=True).start()

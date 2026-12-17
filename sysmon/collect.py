@@ -195,15 +195,18 @@ class Collector(NamedTuple):
     interval_idle: int | None
     fn: object
 
+    def interval(self, viewing):
+        return self.interval_viewing if viewing else self.interval_idle
 
-def schedule(names, viewing, wake, publish):
+
+def collectors(names, publish):
     def apt():
         try:
-            publish('snapshot', dict(apt_upgradable=updates()))
+            publish('apt', dict(apt_upgradable=updates()))
         except (OSError, ValueError, subprocess.SubprocessError):
             logging.exception('apt check')
 
-    registry = [
+    return [
         Collector('disks',5,60,disks),
         Collector('services',15,30,lambda: services(names)),
         Collector('processes',3,None,Top()),
@@ -211,20 +214,24 @@ def schedule(names, viewing, wake, publish):
         Collector('apt',21600,21600,lambda: threading.Thread(target=apt,daemon=True).start()),
         Collector('sample',1,10,Fast()),
     ]
+
+
+def schedule(registry, viewing, wake, publish):
     last = {}
     while True:
         wake.clear()
         active = viewing()
         delay = 60
-        for name, live, idle, fn in registry:
-            interval = live if active else idle
+        for collector in registry:
+            name = collector.name
+            interval = collector.interval(active)
             if interval is None:
                 continue
             now = time.monotonic()
             if now >= last.get(name, -float('inf')) + interval:
                 last[name] = now
                 try:
-                    data = fn()
+                    data = collector.fn()
                     if data is not None:
                         if name=='sample':
                             data['interval'] = interval
