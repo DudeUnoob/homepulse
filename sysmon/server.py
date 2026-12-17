@@ -17,7 +17,7 @@ STATIC = {'/':('index.html','text/html'), '/app.js':('app.js','text/javascript')
 MIME = {'.js':'text/javascript', '.woff2':'font/woff2', '.png':'image/png', '.svg':'image/svg+xml'}
 
 
-def allowed_hosts(config):
+def allowed_hosts(config, previous=()):
     hosts = {'localhost','127.0.0.1'}
     hosts.update(host.lower() for host in config.get('allowed_hosts',[]))
     try:
@@ -25,9 +25,10 @@ def allowed_hosts(config):
         name = json.loads(status)['Self']['DNSName']
         if isinstance(name,str) and name.rstrip('.'):
             hosts.add(name.rstrip('.').lower())
+            return hosts
     except (OSError,subprocess.SubprocessError,ValueError,KeyError,TypeError):
         pass
-    return hosts
+    return hosts.union(previous)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -116,11 +117,13 @@ class Handler(BaseHTTPRequestHandler):
 
 
 class Server(ThreadingHTTPServer):
+    allowed_hosts = frozenset()
+
     def refresh_hosts(self, force=False):
         now = time.monotonic()
         if force or now-self.hosts_checked >= 60:
             self.hosts_checked = now
-            self.allowed_hosts = allowed_hosts(self.app.config)
+            self.allowed_hosts = allowed_hosts(self.app.config,self.allowed_hosts)
 
 
 def server(app, port):
