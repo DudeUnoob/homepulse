@@ -8,6 +8,50 @@ from sysmon.store import Store
 
 
 class Rules(unittest.TestCase):
+    def test_rule_exception_is_unknown_and_logged_once(self):
+        a = Alerts([Rule('broken','Broken',lambda s:(1/s,'bad'),0),
+                    Rule('ok','OK',lambda s:(True,'hot'),0)])
+        with self.assertLogs(level='ERROR') as logs:
+            self.assertEqual([item['id'] for _,item in a.evaluate(0,0)],['ok'])
+            self.assertEqual(a.evaluate(0,1),[])
+        self.assertEqual(len(logs.records),1)
+        self.assertIn('broken',logs.output[0])
+
+    def test_zero_disk_total_preserves_alert(self):
+        a = Alerts([r for r in RULES if r.id=='root_low'])
+        a.evaluate(dict(disks=[dict(mount='/',free=1,total=100)]),0)
+        for ts in (1,601):
+            self.assertEqual(a.evaluate(dict(disks=[dict(mount='/',free=0,total=0)]),ts),[])
+        self.assertEqual(a.firing['root_low']['phase'],'firing')
+
+    def test_incident_members_survive_partial_recovery_and_restart(self):
+        store = Store(':memory:')
+        self.addCleanup(store.db.close)
+        for key in ('watched_down','failed_units'):
+            rules = [r for r in RULES if r.id==key]
+            a = Alerts(rules)
+            def tick(ts,names):
+                state = dict(failed_units={'system':['x'] if 'a' in names else [],
+                                           'user':['x'] if 'b' in names else []},
+                             watched=[dict(name=n,up=False) for n in names])
+                changes = a.evaluate(state,ts)
+                for change in changes:
+                    store.alert(*change)
+                return [kind for kind,_ in changes]
+            tick(0,'a')
+            self.assertEqual(tick(60,'a'),['alert_fire'])
+            self.assertEqual(tick(61,'b'),['alert_fire'])
+            self.assertEqual(tick(62,'a'),[])
+            a = Alerts(rules)
+            a.restore(store.open_alerts())
+            detail = 'system:x, user:x' if key=='failed_units' else 'a, b'
+            self.assertEqual(a.firing[key]['detail'],detail)
+            self.assertEqual(tick(63,'b'),[])
+            tick(64,'')
+            self.assertEqual(tick(664,''),['alert_resolve'])
+            tick(665,'a')
+            self.assertEqual(tick(725,'a'),['alert_fire'])
+
     def test_transitions(self):
         a = Alerts([Rule('hot','Hot',lambda x:(x,'detail'),60)])
         self.assertEqual(a.evaluate(True,0),[])
@@ -107,7 +151,8 @@ class Rules(unittest.TestCase):
                                        watched=[dict(name=n,up=False) for n in names]),ts)
             tick(0,['a'])
             tick(60,['a'])
-            self.assertEqual(tick(61,['a','b'])[0][1]['detail'],'a, b')
+            expected = 'system:a, system:b' if key=='failed_units' else 'a, b'
+            self.assertEqual(tick(61,['a','b'])[0][1]['detail'],expected)
             self.assertEqual(tick(62,['b','a']),[])
             tick(63,[])
             self.assertEqual(tick(64,['a']),[])
