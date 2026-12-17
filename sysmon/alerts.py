@@ -20,20 +20,32 @@ def disk(mount):
             if d['mount']==mount:
                 free = d['free']/d['total']
                 return free < .1, f'{free:.1%} free'
-        return False, ''
+        return False, 'Mount removed'
     def clear(s):
-        return any(d['mount']==mount and d['free']/d['total'] >= .11 for d in s['disks'])
+        return all(d['mount']!=mount or d['free']/d['total'] >= .11 for d in s['disks'])
     return check, clear
 
 
+def memory(s):
+    available = s['mem']['available']/s['mem']['total']
+    return available < .1, f'{available:.1%} available'
+
+
+def swap(s):
+    if not s['mem']['swap_total']:
+        return False, 'Swap disabled'
+    used = s['mem']['swap_used']/s['mem']['swap_total']
+    return used > .8, f'{used:.1%} used'
+
+
 def failed(s):
-    units = sum(s.get('failed_units',{}).values(),[])
-    return bool(units), ', '.join(units)
+    units = sum(s['failed_units'].values(),[])
+    return frozenset(units), ', '.join(units) or 'No failed units'
 
 
 def missing(s):
-    names = [w['name'] for w in s.get('watched',[]) if not w['up']]
-    return bool(names), ', '.join(names)
+    names = [w['name'] for w in s['watched'] if not w['up']]
+    return frozenset(names), ', '.join(names) or 'All processes running'
 
 
 c_drive, c_clear = disk('/mnt/c')
@@ -43,11 +55,11 @@ ONE_SHOT = {'oom','back_online'}
 RULES = [
     Rule('c_drive_low','Windows C: low space',c_drive,0,c_clear),
     Rule('root_low','Linux low space',root,0,root_clear),
-    Rule('mem_high','Memory high',lambda s: (s['mem']['available'] < .1*s['mem']['total'],'Under 10% available'),300,
+    Rule('mem_high','Memory high',memory,300,
          lambda s: s['mem']['available'] > .12*s['mem']['total']),
-    Rule('swap_high','Swap high',lambda s: (s['mem']['swap_used'] > .8*s['mem']['swap_total'],'Over 80% used'),300,
-         lambda s: s['mem']['swap_used'] < .75*s['mem']['swap_total']),
-    Rule('cpu_high','CPU high',lambda s: (s['cpu']['total'] > 95,'Over 95% used'),600,
+    Rule('swap_high','Swap high',swap,300,
+         lambda s: not s['mem']['swap_total'] or s['mem']['swap_used'] < .75*s['mem']['swap_total']),
+    Rule('cpu_high','CPU high',lambda s: (s['cpu']['total'] > 95,f"{s['cpu']['total']:.1f}% used"),600,
          lambda s: s['cpu']['total'] < 90),
     Rule('failed_units','Failed units',failed,60),
     Rule('watched_down','Process missing',missing,60),
@@ -60,12 +72,14 @@ class Status(NamedTuple):
     phase: Literal['ok','pending','firing','clearing'] = 'ok'
     since: float = 0
     item: dict | None = None
+    members: frozenset = frozenset()
 
 
 class Alerts:
     def __init__(self, rules=RULES):
         self.rules = rules
         self.status = {r.id:Status() for r in rules}
+        self.unknown_since = {}
 
     @property
     def pending(self):
@@ -80,14 +94,24 @@ class Alerts:
         for item in items:
             key = item['id']
             if key in rules and key not in ONE_SHOT:
-                self.status[key] = Status('firing',item['since'],dict(item,severity=rules[key].severity))
+                members = frozenset(item['detail'].split(', ')) if not rules[key].clear else frozenset()
+                self.status[key] = Status('firing',item['since'],dict(item,severity=rules[key].severity,phase='firing'),members)
 
     def evaluate(self, state, now):
         changes = []
         for rule in self.rules:
             key = rule.id
             status = self.status[key]
-            active, detail = rule.check(state)
+            try:
+                active, detail = rule.check(state)
+                recovered = not active and (not rule.clear or rule.clear(state))
+            except KeyError:
+                if status.phase in ('pending','clearing'):
+                    self.unknown_since.setdefault(key,now)
+                continue
+            if key in self.unknown_since:
+                status = status._replace(since=status.since+now-self.unknown_since.pop(key))
+            members = active if isinstance(active,frozenset) else frozenset()
             if status.phase in ('ok','pending'):
                 if not active:
                     self.status[key] = Status()
@@ -96,24 +120,24 @@ class Alerts:
                 if now-since < rule.for_seconds:
                     self.status[key] = Status('pending',since)
                     continue
-                item = dict(id=key,title=rule.title,detail=detail,since=since,severity=rule.severity)
+                item = dict(id=key,title=rule.title,detail=detail,since=since,severity=rule.severity,phase='firing')
                 changes.append(('alert_fire',item))
                 if key in ONE_SHOT:
                     changes.append(('alert_resolve',item))
                     self.status[key] = Status()
                 else:
-                    self.status[key] = Status('firing',now,item)
+                    self.status[key] = Status('firing',now,item,members)
                 continue
 
-            item = status.item
-            if active:
-                self.status[key] = Status('firing',now,dict(item,detail=detail))
-            elif rule.clear and not rule.clear(state):
-                self.status[key] = Status('firing',now,item)
+            item = dict(status.item,detail=detail,phase='clearing' if recovered else 'firing')
+            if not recovered:
+                if members - status.members:
+                    changes.append(('alert_fire',item))
+                self.status[key] = Status('firing',now,item,members)
             else:
                 since = status.since if status.phase=='clearing' else now
                 if now-since < rule.clear_seconds:
-                    self.status[key] = Status('clearing',since,item)
+                    self.status[key] = Status('clearing',since,item,status.members)
                 else:
                     changes.append(('alert_resolve',item))
                     self.status[key] = Status()

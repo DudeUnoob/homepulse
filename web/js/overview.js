@@ -108,7 +108,7 @@ export function overview(state) {
         diff.title = text==='—'?'No comparison available':'Change from previous period average'
       }
     })
-    document.querySelector('.low').hidden = !state.alerts.some(a=>a.id==='c_drive_low')
+    document.querySelector('.low').hidden = !state.alerts.some(a=>a.id==='c_drive_low' && a.phase==='firing')
     $('cost').textContent = 'sysmon itself: '+sample.self.cpu_pct.toFixed(1)+'% CPU · '+Math.round(sample.self.rss/1e6)+' MB'
   }
 }

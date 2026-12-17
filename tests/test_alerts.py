@@ -87,3 +87,75 @@ class Rules(unittest.TestCase):
             second.alert(*changes[0])
             self.assertEqual(second.open_alerts(),[])
             second.db.close()
+
+    def test_unknown_observations_preserve_status(self):
+        a = Alerts()
+        state = dict(failed_units={'system':['x']},watched=[dict(name='y',up=False)],cpu=dict(total=99))
+        a.evaluate(state,0)
+        for now in (10,700):
+            before = a.status.copy()
+            self.assertEqual(a.evaluate({},now),[])
+            self.assertEqual(a.status,before)
+        self.assertEqual(a.evaluate(state,701),[])
+        self.assertEqual(set(a.pending),{'failed_units','watched_down','cpu_high'})
+
+    def test_new_members_fire_including_during_recovery(self):
+        for key in ('failed_units','watched_down'):
+            a = Alerts([next(r for r in RULES if r.id==key)])
+            def tick(ts,names):
+                return a.evaluate(dict(failed_units={'system':names},
+                                       watched=[dict(name=n,up=False) for n in names]),ts)
+            tick(0,['a'])
+            tick(60,['a'])
+            self.assertEqual(tick(61,['a','b'])[0][1]['detail'],'a, b')
+            self.assertEqual(tick(62,['b','a']),[])
+            tick(63,[])
+            self.assertEqual(tick(64,['a']),[])
+            tick(65,[])
+            self.assertEqual(tick(66,['c'])[0][0],'alert_fire')
+
+    def test_recovery_reading_and_phase(self):
+        a = Alerts([next(r for r in RULES if r.id=='root_low')])
+        def tick(ts,free):
+            return a.evaluate(dict(disks=[dict(mount='/',free=free,total=1000)]),ts)
+        tick(0,90)
+        self.assertEqual(tick(1,104),[])
+        self.assertEqual(a.firing['root_low']['detail'],'10.4% free')
+        self.assertEqual(a.firing['root_low']['phase'],'firing')
+        tick(2,120)
+        self.assertEqual(a.firing['root_low']['phase'],'clearing')
+        self.assertEqual(a.firing['root_low']['detail'],'12.0% free')
+        self.assertEqual(tick(602,140)[0][1]['detail'],'14.0% free')
+
+    def test_removed_disk_and_disabled_swap_resolve(self):
+        a = Alerts([r for r in RULES if r.id in ('swap_high','root_low')])
+        a.restore([dict(id=r.id,title=r.title,detail='low',since=0) for r in a.rules])
+        state = dict(disks=[],mem=dict(swap_total=0,swap_used=0))
+        self.assertEqual(a.evaluate(state,1),[])
+        self.assertEqual([k for k,_ in a.evaluate(state,601)],['alert_resolve']*2)
+
+    @patch('sysmon.__main__.oom_count',return_value=0)
+    def test_storage_failures_do_not_drop_or_repeat_alerts(self, count):
+        import queue
+        from sysmon.__main__ import Monitor
+        from sysmon.collect import Fast
+        app = Monitor({},':memory:')
+        self.addCleanup(app.store.db.close)
+        app.alerts = Alerts([Rule('hot','Hot',lambda s:(True,'hot'),0)])
+        client = queue.Queue()
+        app.clients.add(client)
+        sample = Fast()()
+        with patch.object(app.store,'add',side_effect=OSError('full')), \
+             patch.object(app.store,'alert',side_effect=OSError('full')), self.assertLogs(level='ERROR'):
+            app.publish('sample',sample)
+        self.assertTrue(app.ready.is_set())
+        self.assertEqual(app.errors[-1]['unit'],'sysmon')
+        self.assertIn(b'alert_fire',client.get_nowait())
+        self.assertIn(b'event: sample',client.get_nowait())
+        self.assertEqual(app.notifications.get_nowait()[0],'alert_fire')
+        self.assertEqual(app.store.alerts(),[])
+        for i in (1,2):
+            app.publish('sample',dict(sample,ts=sample['ts']+i))
+        self.assertTrue(app.notifications.empty())
+        self.assertEqual([e['kind'] for e in app.store.alerts()],['alert_fire'])
+        self.assertEqual(app.store.open_alerts()[0]['id'],'hot')

@@ -1,4 +1,5 @@
 import json
+import logging
 import queue
 import signal
 import sys
@@ -26,7 +27,8 @@ class Monitor:
         self.alerts.restore(self.store.open_alerts())
         self.notifications = queue.Queue()
         self.sample = {}
-        self.disks = []
+        self.disks = None
+        self.unsaved = deque()
         self.snapshot = dict(apt_upgradable=None,procs_top_cpu=[],procs_top_mem=[],listening=[],sessions=[])
         self.oom = oom_count()
         self.ready = threading.Event()
@@ -50,27 +52,47 @@ class Monitor:
             except queue.Full:
                 pass
 
+    def storage_error(self, error):
+        logging.exception('Storage failure')
+        self.errors.append(dict(ts=time.time(),unit='sysmon',message=f'Storage failure: {error}'))
+
+    def persist(self):
+        while self.unsaved:
+            kind,item,ts = self.unsaved[0]
+            try:
+                self.store.alert(kind,item,ts)
+            except Exception as error:
+                self.storage_error(error)
+                break
+            self.unsaved.popleft()
+
     def publish(self, name, data):
         with self.lock:
             if name=='disks':
                 self.disks = data
             elif name=='sample':
-                self.sample = dict(data,disks=self.disks)
-                self.store.add(self.sample)
+                self.sample = dict(data,disks=self.disks or [])
                 count = oom_count()
                 oom = count > self.oom
                 self.oom = count
-                if oom:
-                    self.store.event('oom',str(count))
-                state = dict(self.sample,**self.snapshot,oom=oom,gap=self.store.gap)
+                state = dict(data,**self.snapshot,oom=oom,gap=self.store.gap)
+                if self.disks is not None:
+                    state['disks'] = self.disks
                 self.store.gap = 0
                 for kind,item in self.alerts.evaluate(state,data['ts']):
-                    self.store.alert(kind,item)
+                    self.unsaved.append((kind,item,data['ts']))
                     self.broadcast('alert',dict(kind=kind,**item))
                     if self.config.get('notifications',True):
                         self.notifications.put((kind,item))
                 self.broadcast('sample',self.sample)
                 self.ready.set()
+                self.persist()
+                try:
+                    if oom:
+                        self.store.event('oom',str(count))
+                    self.store.add(self.sample)
+                except Exception as error:
+                    self.storage_error(error)
             else:
                 self.snapshot.update(data)
                 self.broadcast('snapshot',data)
@@ -95,6 +117,7 @@ def main():
     threading.Thread(target=http.serve_forever,daemon=True).start()
     stop.wait()
     with app.lock:
+        app.persist()
         app.store.flush()
         app.store.event('stop')
 

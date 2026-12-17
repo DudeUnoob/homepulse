@@ -26,7 +26,8 @@ const titles = {mem_high:'Memory high', swap_high:'Swap high', cpu_high:'CPU hig
 export function alertRows({alerts,pending,sample}) {
   const rows = alerts.map(a => {
     const row = node('div',null,'alert')
-    row.append(node('strong','⚠ '+a.title,'bad'),node('span',a.detail),
+    const recovering = a.phase==='clearing'
+    row.append(node('strong',(recovering?'Recovering · ':'⚠ ')+a.title,recovering?'warn':'bad'),node('span',a.detail),
       node('span','Since '+time(a.since)+' · for '+duration(sample.ts-a.since),'muted'))
     return row
   })

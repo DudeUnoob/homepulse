@@ -18,11 +18,11 @@ try {
 let state, page, update, historyData
 const views = {overview,processes,storage,network:networkView,logs,system}
 function health() {
-  const {sample,snapshot,uptime,alerts,pending} = state
+  const {sample,snapshot,uptime,alerts} = state
   const info = snapshot.info
   $('host').textContent = info?.hostname || 'WSL'
-  const count = alerts.length + pending.length
-  const status = alerts.length ? 'bad' : pending.length ? 'warn' : 'good'
+  const count = alerts.filter(a=>a.phase==='firing').length
+  const status = count ? 'bad' : 'good'
   const icon = node('span',count ? '!' : '✓','status '+status)
   $('verdict').className = ''
   $('verdict').replaceChildren(icon,count ? count+(count===1?' issue needs':' issues need')+' attention' : 'All systems normal')

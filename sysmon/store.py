@@ -240,9 +240,9 @@ class Store:
         else:
             self.db.execute('DELETE FROM open_alerts WHERE id=?',(item['id'],))
 
-    def alert(self, kind, item):
+    def alert(self, kind, item, ts=None):
         with self.db:
-            self.db.execute('INSERT INTO events VALUES(?,?,?)',(time.time(),kind,item['title']+' · '+item['detail']))
+            self.db.execute('INSERT INTO events VALUES(?,?,?)',(time.time() if ts is None else ts,kind,item['title']+' · '+item['detail']))
             if item['id'] not in ONE_SHOT:
                 self._update_alert(kind,item)
 
