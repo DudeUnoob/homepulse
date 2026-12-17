@@ -27,6 +27,27 @@ class Routes(unittest.TestCase):
         self.assertEqual(response.status, 200)
         self.assertEqual(json.load(response)[0]['ts'], self.app.sample['ts'])
 
+    def test_previous_history_shifts_only_the_preceding_window(self):
+        db = self.app.store.db
+        now = 3 * 86400
+        for name, seconds in [('1h',3600), ('24h',86400)]:
+            with self.subTest(name=name), patch('sysmon.store.time.time', return_value=now):
+                db.execute('DELETE FROM minutes')
+                db.executemany('INSERT INTO minutes(ts,cpu_avg) VALUES (?,?)',
+                    [(now-offset,offset) for offset in (2*seconds+60,2*seconds,seconds+60,seconds,60)])
+                self.conn.request('GET', f'/api/history?range={name}&period=previous')
+                response = self.conn.getresponse()
+                self.assertEqual(response.status, 200)
+                self.assertEqual([(p['ts'],p['cpu_avg']) for p in json.load(response)],
+                                 [(now-seconds,2*seconds),(now-60,seconds+60)])
+
+    def test_font_cache(self):
+        self.conn.request('GET', '/fonts/geist.woff2')
+        response = self.conn.getresponse()
+        self.assertEqual(response.getheader('Content-Type'), 'font/woff2')
+        self.assertIn('max-age=31536000', response.getheader('Cache-Control'))
+        self.assertTrue(response.read().startswith(b'wOF2'))
+
     def test_off_requires_header(self):
         with patch('sysmon.server.subprocess.run') as run:
             self.conn.request('POST', '/api/off')

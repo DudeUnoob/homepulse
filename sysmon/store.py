@@ -99,15 +99,20 @@ class Store:
                 self.prune_at = ts+3600
         self.batch.clear()
 
-    def history(self, name):
+    def history(self, name, previous=False):
         seconds = RANGES[name]
-        start = time.time()-seconds
-        rows = list(self.ring) if name == '1h' else self.db.execute('SELECT * FROM minutes WHERE ts>=? ORDER BY ts',(start,))
+        shift = seconds if previous else 0
+        end = time.time()-shift
+        start = end-seconds
+        if name == '1h' and not previous:
+            rows = (r for r in self.ring if r['ts'] >= start)
+        else:
+            rows = self.db.execute('SELECT * FROM minutes WHERE ts>=? AND ts<? ORDER BY ts', (start,end))
         width = seconds/900
         buckets = {}
         for row in rows:
             buckets.setdefault(int((row['ts']-start)/width),[]).append(row)
-        return [aggregate(group,group[0]['ts']) for group in buckets.values()]
+        return [aggregate(group,group[0]['ts']+shift) for group in buckets.values()]
 
     def firing(self):
         open_ = {}

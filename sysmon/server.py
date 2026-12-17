@@ -1,5 +1,6 @@
 import json
 import queue
+import re
 import subprocess
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -16,9 +17,10 @@ class Handler(BaseHTTPRequestHandler):
     def reply(self, data, mime='application/json', code=200):
         body = data if isinstance(data, bytes) else json.dumps(data).encode()
         self.send_response(code)
-        self.send_header('Content-Type',mime+'; charset=utf-8')
+        font = mime == 'font/woff2'
+        self.send_header('Content-Type',mime if font else mime+'; charset=utf-8')
         self.send_header('Content-Length',str(len(body)))
-        self.send_header('Cache-Control','no-store')
+        self.send_header('Cache-Control','public, max-age=31536000' if font else 'no-store')
         self.send_header('Content-Security-Policy',"default-src 'self'; frame-ancestors 'none'")
         self.end_headers()
         self.wfile.write(body)
@@ -29,16 +31,22 @@ class Handler(BaseHTTPRequestHandler):
         if url.path in STATIC:
             name,mime = STATIC[url.path]
             return self.reply((ROOT/'web'/name).read_bytes(),mime)
+        if re.fullmatch(r'/(js/[a-z-]+\.js|fonts/[a-z-]+\.woff2)', url.path):
+            path = ROOT/'web'/url.path[1:]
+            if not path.is_file():
+                return self.send_error(404)
+            return self.reply(path.read_bytes(), 'font/woff2' if path.suffix=='.woff2' else 'text/javascript')
         if url.path == '/api/stream':
             return self.stream(app)
         with app.lock:
             if url.path == '/api/state':
                 data = app.state()
             elif url.path == '/api/history':
-                name = parse_qs(url.query).get('range',['1h'])[0]
-                if name != '1h' and name not in RANGES:
+                query = parse_qs(url.query)
+                name = query.get('range',['1h'])[0]
+                if name not in RANGES:
                     return self.send_error(400)
-                data = app.store.history(name)
+                data = app.store.history(name, previous=query.get('period')==['previous'])
             else:
                 return self.send_error(404)
         self.reply(data)
