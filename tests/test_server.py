@@ -23,6 +23,54 @@ class Routes(unittest.TestCase):
         self.conn = http.client.HTTPConnection(*listener.server_address, timeout=2)
         self.addCleanup(self.conn.close)
 
+    def test_sample_survives_evaluator_failure(self):
+        import queue
+        client = queue.Queue()
+        self.app.clients.add(client)
+        sample = Fast()()
+        with patch.object(self.app.alerts,'evaluate',side_effect=RuntimeError()), self.assertRaises(RuntimeError):
+            self.app.publish('sample',sample)
+        self.assertIn(b'event: sample',client.get_nowait())
+        self.assertEqual(self.app.store.ring[-1]['ts'],sample['ts'])
+        self.assertEqual(self.app.store.batch[-1]['ts'],sample['ts'])
+
+    def test_stale_collectors_pause_alerts(self):
+        sample = Fast()()
+        with patch('sysmon.__main__.time.monotonic') as clock:
+            clock.return_value = 0
+            self.app.publish('services',dict(failed_units={'user':['x']},watched=[]))
+            self.app.publish('disks',[dict(mount='/',free=5,total=100)])
+            self.app.publish('sample',sample)
+            self.app.publish('disks',[dict(mount='/',free=50,total=100)])
+            self.app.publish('sample',dict(sample,ts=sample['ts']+1))
+            clock.return_value = 601
+            self.app.publish('sample',dict(sample,ts=sample['ts']+601))
+            self.conn.request('GET','/api/state')
+            state = json.load(self.conn.getresponse())
+            self.assertEqual(set(state['stale']),{'disks','services'})
+            self.assertIn('failed_units',state['pending'])
+            self.assertIn('root_low',[a['id'] for a in state['alerts']])
+            self.app.publish('disks',[])
+            self.assertEqual(self.app.state()['stale'],['services'])
+
+    def test_storage_error_throttle(self):
+        with patch('sysmon.__main__.time.monotonic') as clock, self.assertLogs(level='ERROR'):
+            for clock.return_value, message in [(0,'full'),(1,'locked'),(59,'full'),(60,'full')]:
+                self.app.storage_error(OSError(message))
+        self.assertEqual([e['message'] for e in self.app.errors],
+                         ['Storage failure: '+s for s in ('full','locked','full')])
+
+    def test_bounded_alert_retry(self):
+        sample = Fast()()
+        changes = [('alert_fire',dict(id=str(i),title='Test',detail=str(i),since=0)) for i in range(502)]
+        with patch.object(self.app.alerts,'evaluate',return_value=changes), \
+             patch.object(self.app.store,'alert',side_effect=OSError('full')), self.assertLogs() as logs:
+            self.app.publish('sample',sample)
+        self.assertEqual(len(self.app.unsaved),500)
+        self.assertEqual(sum('drop' in text.lower() for text in logs.output),2)
+        self.app.persist()
+        self.assertEqual([e['id'] for e in self.app.store.open_alerts()],[str(i) for i in range(2,52)])
+
     def test_live_history(self):
         self.conn.request('GET', '/api/history?range=1h')
         response = self.conn.getresponse()

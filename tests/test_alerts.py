@@ -195,8 +195,8 @@ class Rules(unittest.TestCase):
             app.publish('sample',sample)
         self.assertTrue(app.ready.is_set())
         self.assertEqual(app.errors[-1]['unit'],'sysmon')
-        self.assertIn(b'alert_fire',client.get_nowait())
         self.assertIn(b'event: sample',client.get_nowait())
+        self.assertIn(b'alert_fire',client.get_nowait())
         self.assertEqual(app.notifications.get_nowait()[0],'alert_fire')
         self.assertEqual(app.store.alerts(),[])
         for i in (1,2):
