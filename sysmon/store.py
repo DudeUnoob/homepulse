@@ -77,13 +77,15 @@ def uptime(rows, events, now, hours=()):
         append(ts,ts+60,kind)
 
     result = {}
+    hour = int(now)//HOUR*HOUR
     for name, seconds in RANGES.items():
+        window = (hour if name in ('7d','30d') else end)-seconds
         counts = dict(up=0,down=0,paused=0)
         for s in segments:
-            counts[s['kind']] += max(0,s['end']-max(s['start'],end-seconds))
+            counts[s['kind']] += max(0,s['end']-max(s['start'],window))
         total = counts['up']+counts['down']
         result[name] = counts['up']*100/total if total else None
-    result['segments'] = [dict(s,start=max(s['start'],end-7*DAY)) for s in segments if s['end']>end-7*DAY]
+    result['segments'] = [dict(s,start=max(s['start'],hour-7*DAY)) for s in segments if s['end']>hour-7*DAY]
 
     today = datetime.fromtimestamp(now).replace(hour=0,minute=0,second=0,microsecond=0)
     days = []
@@ -91,7 +93,7 @@ def uptime(rows, events, now, hours=()):
     for offset in range(29,-1,-1):
         day = today-timedelta(days=offset)
         start, stop = int(day.timestamp()), int((day+timedelta(days=1)).timestamp())
-        counts = dict(day=start,up=0,down=0,paused=0)
+        counts = dict(date=day.date().isoformat(),day=start,up=0,down=0,paused=0)
         while index < len(segments) and segments[index]['start'] < stop:
             s = segments[index]
             counts[s['kind']] += max(0,min(stop,s['end'])-max(start,s['start']))//60
@@ -157,6 +159,11 @@ class Store:
         yield from self.db.execute("""SELECT ts,kind FROM events WHERE kind IN ('start','stop')
             AND ts>=? AND ts<? ORDER BY ts,rowid""",(start,end))
 
+    def _write_hour(self, ts, first):
+        rows = self.db.execute('SELECT * FROM minutes WHERE ts>=? AND ts<?',(ts,ts+HOUR)).fetchall()
+        row = rollup(rows,self._lifecycle(ts,ts+HOUR),ts,first)
+        self.db.execute('INSERT OR REPLACE INTO hours VALUES('+','.join('?' for _ in row)+')',tuple(row.values()))
+
     def _rollup(self, hour):
         last = self.db.execute('SELECT max(ts) FROM hours').fetchone()[0]
         if last is None:
@@ -167,9 +174,7 @@ class Store:
             first = last+HOUR
         start = max(first//HOUR*HOUR,hour-60*DAY)
         for ts in range(start,hour,HOUR):
-            rows = self.db.execute('SELECT * FROM minutes WHERE ts>=? AND ts<?',(ts,ts+HOUR)).fetchall()
-            row = rollup(rows,self._lifecycle(ts,ts+HOUR),ts,first)
-            self.db.execute('INSERT OR REPLACE INTO hours VALUES('+','.join('?' for _ in row)+')',tuple(row.values()))
+            self._write_hour(ts,first)
 
     def flush(self, *, compact=False):
         now = int(time.time())
@@ -179,8 +184,14 @@ class Store:
             if self.batch:
                 row = aggregate(self.batch,minute(self.batch[0]['ts']))
                 self.db.execute('INSERT OR REPLACE INTO minutes VALUES('+','.join('?' for _ in row)+')',tuple(row.values()))
+                ts = row['ts']//HOUR*HOUR
+                old = self.db.execute('SELECT up_min+down_min+paused_min FROM hours WHERE ts=?',(ts,)).fetchone()
+                if old:
+                    first = min(row['ts'], ts+HOUR-60*old[0])
+                    self._write_hour(ts,first)
             self._rollup(hour)
             if prune:
+                self.db.execute('DELETE FROM minutes WHERE ts<?',(hour-60*DAY,))
                 self.db.execute("""DELETE FROM minutes WHERE ts<? AND EXISTS
                     (SELECT 1 FROM hours WHERE hours.ts=minutes.ts-minutes.ts%3600)""",(hour-2*DAY,))
                 self.db.execute('DELETE FROM hours WHERE ts<?',(hour-60*DAY,))
@@ -195,16 +206,17 @@ class Store:
     def history(self, name, previous=False):
         seconds = RANGES[name]
         shift = seconds if previous else 0
-        end = time.time()-shift
-        start = end-seconds
+        now = time.time()
         if name in ('7d','30d'):
+            end = int(now)//HOUR*HOUR-shift
+            start = end-seconds
             rows = self.db.execute(f"""SELECT ts,{','.join(FIELDS)} FROM hours
                 WHERE ts>=? AND ts<? AND up_min>0 ORDER BY ts""",(start,end))
             points = [dict(row,ts=row['ts']+shift) for row in rows]
             if not previous:
-                hour = int(end)//HOUR*HOUR
-                partial = self.db.execute('SELECT * FROM minutes WHERE ts>=? AND ts<=? ORDER BY ts',(hour,end)).fetchall()
-                if self.batch and self.batch[0]['ts'] >= hour:
+                hour = end
+                partial = self.db.execute('SELECT * FROM minutes WHERE ts>=? AND ts<=? ORDER BY ts',(hour,now)).fetchall()
+                if self.batch and hour <= self.batch[0]['ts'] <= now:
                     ts = minute(self.batch[0]['ts'])
                     if partial and partial[-1]['ts']==ts:
                         partial.pop()
@@ -213,14 +225,25 @@ class Store:
                     points.append(aggregate(partial,hour))
             return points
         if name == '1h' and not previous:
-            rows = (r for r in self.ring if r['ts'] >= start)
-        else:
-            rows = self.db.execute('SELECT * FROM minutes WHERE ts>=? AND ts<? ORDER BY ts', (start,end))
-        width = seconds/900
+            rows = [r for r in self.ring if now-seconds <= r['ts'] <= now]
+            points = []
+            group = []
+            for row in rows:
+                if group and (len(group)==4 or row['ts']-group[-1]['ts']>2.5):
+                    points.append(aggregate(group,group[0]['ts']))
+                    group = []
+                group.append(row)
+            if group:
+                points.append(aggregate(group,group[0]['ts']))
+            return points
+        end = minute(now)-shift
+        start = end-seconds
+        rows = self.db.execute('SELECT * FROM minutes WHERE ts>=? AND ts<? ORDER BY ts',(start,end))
+        width = 120 if name=='24h' else 60
         buckets = {}
         for row in rows:
-            buckets.setdefault(int((row['ts']-start)/width),[]).append(row)
-        return [aggregate(group,group[0]['ts']+shift) for group in buckets.values()]
+            buckets.setdefault((row['ts']-start)//width,[]).append(row)
+        return [dict(aggregate(group,group[0]['ts']+shift),minutes=len(group)) for group in buckets.values()]
 
     def _migrate_alerts(self):
         ids = {r.title:r.id for r in RULES if r.id not in ONE_SHOT}
@@ -254,7 +277,7 @@ class Store:
         end = minute(now)+60
         split = (end-2*DAY)//HOUR*HOUR
         hours = self.db.execute("""SELECT ts,up_min,down_min,paused_min FROM hours
-            WHERE ts>=? AND ts<? ORDER BY ts""",((end-30*DAY)//HOUR*HOUR,split)).fetchall()
+            WHERE ts>=? AND ts<? ORDER BY ts""",(int(now)//HOUR*HOUR-30*DAY,split)).fetchall()
         rows = {r[0] for r in self.db.execute('SELECT ts FROM minutes WHERE ts>=? AND ts<?',(split,end))}
         if self.batch:
             rows.add(minute(self.batch[0]['ts']))

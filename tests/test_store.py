@@ -138,9 +138,70 @@ class HourlyStorage(unittest.TestCase):
         self.store.flush()
         summary = self.store.summary()
         self.assertEqual(len(summary['days']),30)
-        self.assertEqual(summary['days'][-1],dict(day=today,up=1,down=1,paused=0))
-        self.assertEqual(summary['days'][-2],dict(day=today-86400,up=0,down=0,paused=1440))
-        self.assertEqual(summary['days'][-4],dict(day=today-3*86400,up=1,down=0,paused=1439))
+        self.assertEqual(summary['days'][-1],dict(date='2026-01-15',day=today,up=1,down=1,paused=0))
+        self.assertEqual(summary['days'][-2],dict(date='2026-01-14',day=today-86400,up=0,down=0,paused=1440))
+        self.assertEqual(summary['days'][-4],dict(date='2026-01-12',day=today-3*86400,up=1,down=0,paused=1439))
         self.assertEqual(summary['24h'],50)
         for name in ['7d','30d']:
             self.assertAlmostEqual(summary[name],200/3)
+
+    def test_whole_hour_uptime_boundaries(self):
+        day = 86400
+        for name,days in [('7d',7),('30d',30)]:
+            hours = [dict(ts=0,up_min=30,down_min=30,paused_min=0)]
+            result = uptime([],[],days*day+1800,hours)
+            self.assertAlmostEqual(result[name],3000/(days*1440+31))
+            if days==7:
+                self.assertEqual(result['segments'][0],dict(start=0,end=1800,kind='up'))
+
+    def test_adjacent_history_hours_mid_hour(self):
+        self.now = 60*86400+1800
+        end = self.now-1800
+        for name,span in [('7d',7*86400),('30d',30*86400)]:
+            self.db.execute('DELETE FROM hours')
+            self.db.executemany('INSERT INTO hours(ts,cpu_avg,up_min) VALUES(?,?,60)',
+                                [(end-2*span,1),(end-span-3600,2),(end-span,3),(end-3600,4)])
+            self.assertEqual([r['cpu_avg'] for r in self.store.history(name,True)],[1,2])
+            self.assertEqual([r['cpu_avg'] for r in self.store.history(name)],[3,4])
+
+    def test_equal_minute_buckets_preserve_mean(self):
+        self.now = 2*86400+12
+        self.db.executemany('INSERT INTO minutes(ts,cpu_avg) VALUES(?,?)',
+                            [(i*60,100 if i%8==1 else 0) for i in range(2880)])
+        for previous in (False,True):
+            points = self.store.history('24h',previous)
+            self.assertEqual(len(points),720)
+            self.assertEqual(sum(r['cpu_avg'] for r in points)/len(points),12.5)
+        self.assertEqual(len(self.store.history('1h',True)),60)
+
+    def test_sparse_buckets_keep_minute_weights(self):
+        self.now = 2*86400
+        self.db.executemany('INSERT INTO minutes(ts,cpu_avg) VALUES(?,?)',[(0,0),(60,0),(120,90)])
+        points = self.store.history('24h',True)
+        self.assertEqual([(p['cpu_avg'],p['minutes']) for p in points],[(0,2),(90,1)])
+
+    def test_whole_live_buckets(self):
+        self.now = 3600
+        self.store.ring.extend(dict(ts=i*0.999,**dict.fromkeys(FIELDS,i)) for i in range(3600))
+        points = self.store.history('1h')
+        self.assertEqual(len(points),900)
+        self.assertEqual([p['cpu_avg'] for p in points[:2]],[1.5,5.5])
+
+    def test_clock_step_updates_hour_before_pruning(self):
+        self.db.execute('INSERT INTO minutes(ts,cpu_avg) VALUES(600,20)')
+        self.now = 3600
+        self.store.flush()
+        self.now = 660
+        self.store.batch.append(dict(ts=660,**dict.fromkeys(FIELDS,40)))
+        self.store.flush()
+        for self.now in (720,51*3600):
+            self.store.flush()
+            row = self.db.execute('SELECT cpu_avg,up_min,down_min FROM hours WHERE ts=0').fetchone()
+            self.assertEqual(tuple(row),(30,2,48))
+        self.assertEqual(self.db.execute('SELECT count(*) FROM minutes').fetchone()[0],0)
+
+    def test_expired_unrolled_minutes_are_pruned(self):
+        self.db.execute('INSERT INTO minutes(ts) VALUES(0)')
+        self.now = 61*86400
+        self.store.flush()
+        self.assertEqual(self.db.execute('SELECT count(*) FROM minutes').fetchone()[0],0)

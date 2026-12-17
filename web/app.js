@@ -65,7 +65,7 @@ function render(change) {
   update?.(state,historyData,change)
 }
 
-const tolerances = {'1h':60,'24h':96,'7d':672,'30d':2880}
+const tolerances = {'1h':60,'24h':120,'7d':3600,'30d':3600}
 let request = 0
 async function loadHistory() {
   const id = ++request

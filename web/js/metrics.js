@@ -39,9 +39,16 @@ export function metrics({mem,disks}) {
 }
 
 export function delta(metric,now,previous) {
-  const values = previous.map(metric.get).filter(Number.isFinite)
-  if (!values.length || now==null) return ['—','']
-  const mean = values.reduce((a,b)=>a+b,0)/values.length
+  let sum = 0, count = 0
+  for (const row of previous) {
+    const value = metric.get(row)
+    if (!Number.isFinite(value)) continue
+    const weight = row.minutes ?? 1
+    sum += value*weight
+    count += weight
+  }
+  if (!count || now==null) return ['—','']
+  const mean = sum/count
   if (!metric.percent && !mean && now) return ['—','']
   const diff = metric.percent ? now-mean : mean ? (now/mean-1)*100 : 0
   const n = +Math.abs(diff).toFixed(1)

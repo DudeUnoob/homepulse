@@ -2,18 +2,12 @@ import {$,node,duration,periods,percent} from './ui.js'
 import {metrics,point,delta} from './metrics.js'
 import {chart,spark} from './charts.js'
 
-function availability({uptime,sample}) {
+function availability({uptime}) {
   const days = []
-  const date = new Date(sample.ts*1000)
-  date.setHours(0,0,0,0)
-  date.setDate(date.getDate()-29)
-  for (let i=0;i<30;i++) {
-    const name = date.toLocaleDateString(undefined,{month:'short',day:'numeric'})
-    const start = date.getTime()/1000
-    date.setDate(date.getDate()+1)
-    const end = date.getTime()/1000
-    const known = uptime.days?.find(d=>d.day>=start && d.day<end)
-    const counts = known ? {up:known.up,down:known.down,paused:known.paused} : {up:0,down:0,paused:0}
+  for (const {date,up,down,paused} of uptime.days) {
+    const [year,month,number] = date.split('-').map(Number)
+    const name = new Date(year,month-1,number).toLocaleDateString(undefined,{month:'short',day:'numeric'})
+    const counts = {up,down,paused}
     const day = node('span',null,'day')
     const fields = []
     for (const [kind,minutes] of Object.entries(counts)) {
@@ -80,7 +74,7 @@ export function overview(state) {
     $('metric-title').textContent = items[selected].label
     cards.forEach((card,i) => {
       card.setAttribute('aria-pressed',i===selected)
-      if (data) spark(card.lastChild,data.current,items[i])
+      if (data) spark(card.lastChild,data,items[i])
     })
     if (data) {
       $('main-chart').className = ''

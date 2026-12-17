@@ -37,19 +37,35 @@ function line(ctx, points, ink, fill, dotted=false) {
   ctx.setLineDash([])
 }
 
-export function spark(canvas,rows,metric) {
+function trace(ctx,samples,path,spacing,ink,fill,dotted) {
+  let start = 0
+  for (let i=1;i<samples.length;i++) {
+    if (samples[i].ts-samples[i-1].ts <= 2.5*spacing) continue
+    line(ctx,path.slice(start,i),ink,fill,dotted)
+    start = i
+  }
+  line(ctx,path.slice(start),ink,fill,dotted)
+}
+
+const spacing = {'1h':4,'24h':120,'7d':3600,'30d':3600}
+
+export function spark(canvas,{current:rows,range},metric) {
   const ctx = canvasContext(canvas)
   const samples = rows.filter(r=>Number.isFinite(metric.get(r)))
+  const tip = canvas.previousSibling
+  tip.hidden = true
+  canvas.onpointermove = canvas.onpointerleave = null
+  if (!samples.length) return
   const values = samples.map(metric.get)
   const low = Math.min(...values)
   const span = Math.max(...values)-low
-  const path = values.map((v,i) => [2+(canvas.clientWidth-4)*i/Math.max(1,values.length-1),
+  const duration = Math.max(1,rows.at(-1).ts-rows[0].ts)
+  const path = values.map((v,i) => [2+(canvas.clientWidth-4)*(samples[i].ts-rows[0].ts)/duration,
     2+(canvas.clientHeight-4)*(span ? 1-(v-low)/span : .5)])
   const ink = canvas.parentNode.ariaPressed==='true' ? 'accent' : 'prev'
-  const tip = canvas.previousSibling
   const draw = index => {
     ctx.clearRect(0,0,canvas.clientWidth,canvas.clientHeight)
-    line(ctx,path,ink)
+    trace(ctx,samples,path,spacing[range],ink)
     tip.hidden = index<0
     if (index<0) return
     ctx.fillStyle = color('muted')
@@ -57,8 +73,7 @@ export function spark(canvas,rows,metric) {
     tip.textContent = time(samples[index].ts,true)+' · '+metric.format(values[index])
   }
   canvas.onpointermove = e => {
-    const index = Math.round(e.offsetX/canvas.clientWidth*(samples.length-1))
-    draw(Math.min(samples.length-1,Math.max(0,index)))
+    draw(nearest(path,e.offsetX,p=>p[0]))
   }
   canvas.onpointerleave = () => draw(-1)
   draw(-1)
@@ -163,8 +178,10 @@ export function chart(container) {
       ctx.fillText('Alert at 10%',0,y(10)+(y(10)<24?14:-12))
     }
     for (const s of series.toReversed()) {
-      const path = s.data.filter(p=>Number.isFinite(p.v)).map(p=>[x(p.ts),y(p.v)])
-      line(ctx,path,s.ink,!metric.parts && s.ink==='accent' && h+12,s.ink==='prev')
+      const samples = s.data.filter(p=>Number.isFinite(p.v))
+      const path = samples.map(p=>[x(p.ts),y(p.v)])
+      const interval = history.range==='1h' && s.ink==='prev' ? 60 : spacing[history.range]
+      trace(ctx,samples,path,interval,s.ink,!metric.parts && s.ink==='accent' && h+12,s.ink==='prev')
     }
     if (metric.parts) {
       const ends = series.map(s=>y(s.data.at(-1).v))
