@@ -5,16 +5,22 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Overview · homepulse</title>
   <link rel="stylesheet" href="/style.css">
+  <link rel="icon" href="/icons/favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="sysmon">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="theme-color" content="#f6f7f9" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0e0f11" media="(prefers-color-scheme: dark)">
   <link rel="preload" as="font" type="font/woff2" href="/fonts/geist.woff2" crossorigin>
   <script type="module" src="/app.js"></script>
 </head>
 <body>
   <header>
     <div class="wrap top">
-      <svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true">
-        <rect width="28" height="28" rx="7" fill="currentColor"/>
-        <path d="M4 15h5l3-8 4 14 3-9 2 3h3" fill="none" stroke="var(--surface)" stroke-width="2" stroke-linejoin="round"/>
-      </svg>
+      <img class="mark" src="/icons/favicon.svg" width="28" height="28" alt="">
       <strong id="host">WSL</strong><span class="muted brand">homepulse</span>
       <span id="live" class="dot muted" role="status">Connecting…</span>
       <div class="controls">

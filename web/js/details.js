@@ -106,6 +106,6 @@ export function system(state,stop) {
         'Logged-in sessions':snapshot.sessions.join(', ') || 'None'})
     }
     facts('monitor',{State:$('live').textContent,'Sampling now':'1 s while viewing · 10 s idle',
-      CPU:sample.self.cpu_pct.toFixed(1)+'%',RAM:bytes(sample.self.rss),'Resource caps':'5% CPU · 150 MB','Data kept':'30 days'})
+      CPU:sample.self.cpu_pct.toFixed(1)+'%',RAM:bytes(sample.self.rss),'Resource caps':'5% CPU · 150 MB','Data kept':'48 h by minute · 60 days by hour'})
   }
 }

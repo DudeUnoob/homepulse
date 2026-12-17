@@ -12,8 +12,8 @@ function availability({uptime,sample}) {
     const start = date.getTime()/1000
     date.setDate(date.getDate()+1)
     const end = date.getTime()/1000
-    const counts = {up:0,down:0,paused:0}
-    for (const s of uptime.segments) counts[s.kind]+=Math.max(0,Math.min(end,s.end)-Math.max(start,s.start))/60
+    const known = uptime.days?.find(d=>d.day>=start && d.day<end)
+    const counts = known ? {up:known.up,down:known.down,paused:known.paused} : {up:0,down:0,paused:0}
     const day = node('span',null,'day')
     const fields = []
     for (const [kind,minutes] of Object.entries(counts)) {

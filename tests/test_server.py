@@ -48,6 +48,18 @@ class Routes(unittest.TestCase):
         self.assertIn('max-age=31536000', response.getheader('Cache-Control'))
         self.assertTrue(response.read().startswith(b'wOF2'))
 
+    def test_home_screen_assets(self):
+        for path, mime, magic in [('/icons/apple-touch-icon.png','image/png',b'\x89PNG'),
+                                  ('/icons/favicon.svg','image/svg+xml; charset=utf-8',b'<svg'),
+                                  ('/manifest.webmanifest','application/manifest+json; charset=utf-8',b'{')]:
+            self.conn.request('GET', path)
+            response = self.conn.getresponse()
+            self.assertEqual((response.status, response.getheader('Content-Type')), (200, mime))
+            self.assertTrue(response.read().startswith(magic))
+        self.conn.request('GET', '/icons/../sysmon/server.py')
+        response = self.conn.getresponse(); response.read()
+        self.assertEqual(response.status, 404)
+
     def test_off_requires_header(self):
         with patch('sysmon.server.subprocess.run') as run:
             self.conn.request('POST', '/api/off')

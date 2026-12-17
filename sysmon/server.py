@@ -10,17 +10,21 @@ from .store import RANGES
 
 ROOT = Path(__file__).resolve().parents[1]
 STATIC = {'/':('index.html','text/html'), '/app.js':('app.js','text/javascript'),
-          '/style.css':('style.css','text/css')}
+          '/style.css':('style.css','text/css'),
+          '/manifest.webmanifest':('manifest.webmanifest','application/manifest+json')}
+
+MIME = {'.js':'text/javascript', '.woff2':'font/woff2', '.png':'image/png', '.svg':'image/svg+xml'}
 
 
 class Handler(BaseHTTPRequestHandler):
     def reply(self, data, mime='application/json', code=200):
         body = data if isinstance(data, bytes) else json.dumps(data).encode()
         self.send_response(code)
-        font = mime == 'font/woff2'
-        self.send_header('Content-Type',mime if font else mime+'; charset=utf-8')
+        binary = mime in ('font/woff2','image/png')
+        self.send_header('Content-Type',mime if binary else mime+'; charset=utf-8')
         self.send_header('Content-Length',str(len(body)))
-        self.send_header('Cache-Control','public, max-age=31536000' if font else 'no-store')
+        cache = {'font/woff2':31536000,'image/png':86400,'image/svg+xml':86400}.get(mime)
+        self.send_header('Cache-Control',f'public, max-age={cache}' if cache else 'no-store')
         self.send_header('Content-Security-Policy',"default-src 'self'; frame-ancestors 'none'")
         self.end_headers()
         self.wfile.write(body)
@@ -31,11 +35,11 @@ class Handler(BaseHTTPRequestHandler):
         if url.path in STATIC:
             name,mime = STATIC[url.path]
             return self.reply((ROOT/'web'/name).read_bytes(),mime)
-        if re.fullmatch(r'/(js/[a-z-]+\.js|fonts/[a-z-]+\.woff2)', url.path):
+        if re.fullmatch(r'/(js/[a-z-]+\.js|fonts/[a-z-]+\.woff2|icons/[a-z0-9-]+\.(?:png|svg))', url.path):
             path = ROOT/'web'/url.path[1:]
             if not path.is_file():
                 return self.send_error(404)
-            return self.reply(path.read_bytes(), 'font/woff2' if path.suffix=='.woff2' else 'text/javascript')
+            return self.reply(path.read_bytes(), MIME[path.suffix])
         if url.path == '/api/stream':
             return self.stream(app)
         with app.lock:

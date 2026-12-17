@@ -23,7 +23,7 @@ function ratio(label,key,total,free=false) {
 }
 
 function throughput(label,parts) {
-  return {label,parts,format:rate,axis:rate,get:r=>r[parts[0][1]]+r[parts[1][1]]}
+  return {label,parts,neutral:true,format:rate,axis:rate,get:r=>r[parts[0][1]]+r[parts[1][1]]}
 }
 export const network = throughput('Throughput',[['Receive','net_rx_bps'],['Send','net_tx_bps']])
 export const io = throughput('Disk I/O',[['Read','disk_r_bps'],['Write','disk_w_bps']])
@@ -46,6 +46,7 @@ export function delta(metric,now,previous) {
   const diff = metric.percent ? now-mean : mean ? (now/mean-1)*100 : 0
   const n = +Math.abs(diff).toFixed(1)
   if (!n) return ['→ 0'+(metric.percent?' pts':'%'),'']
+  if (metric.neutral) return [(diff>0?'↑ +':'↓ −')+n.toLocaleString(undefined,{notation:'compact'})+'%','']
   const good = metric.free ? diff>0 : diff<0
   return [(diff>0?'↑ +':'↓ −')+n.toLocaleString(undefined,{notation:'compact'})+(metric.percent?' pts':'%'),good?'good':'bad']
 }
