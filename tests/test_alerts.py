@@ -1,8 +1,10 @@
 import unittest
-from sysmon.alerts import Alerts, RULES, Rule, request
-from sysmon.store import Store
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+from sysmon.alerts import Alerts, RULES, Rule, request
+from sysmon.store import Store
 
 
 class Rules(unittest.TestCase):
@@ -67,13 +69,15 @@ class Rules(unittest.TestCase):
         with TemporaryDirectory() as folder:
             path = Path(folder)/'db'
             rule = Rule('low','Low',lambda x:(x,'9% free'),0)
-            first = Store(path)
-            for kind, item in Alerts([rule]).evaluate(True,0):
-                first.alert(kind,item)
-            with first.db:
-                first.db.execute('DELETE FROM events')
-            first.db.close()
-            second = Store(path)
+            with patch('sysmon.store.time.time',return_value=0):
+                first = Store(path)
+                for kind, item in Alerts([rule]).evaluate(True,0):
+                    first.alert(kind,item)
+                self.assertEqual(len(first.alerts()),1)
+                first.db.close()
+            with patch('sysmon.store.time.time',return_value=40*86400):
+                second = Store(path)
+            self.assertEqual(second.alerts(),[])
             again = Alerts([rule])
             again.restore(second.open_alerts())
             self.assertEqual(again.evaluate(True,1),[])
