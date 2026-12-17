@@ -16,6 +16,7 @@ class Routes(unittest.TestCase):
         self.app.publish('sample', Fast()())
         with patch('sysmon.server.subprocess.check_output',return_value=b'{"Self":{"DNSName":"laptop.tail.net."}}'):
             listener = server(self.app, 0)
+        self.listener = listener
         self.addCleanup(listener.server_close)
         threading.Thread(target=listener.serve_forever, args=(.01,), daemon=True).start()
         self.addCleanup(listener.shutdown)
@@ -120,6 +121,17 @@ class Routes(unittest.TestCase):
             listener.hosts_checked -= 60
             self.assertEqual(get(),200)
             self.assertEqual(check.call_count,1)
+
+    def test_tailnet_name_survives_failure_until_renamed(self):
+        with patch('sysmon.server.subprocess.check_output',side_effect=[
+                OSError(),b'{"Self":{"DNSName":""}}',b'{"Self":{"DNSName":"new.tail.net."}}']):
+            for host in ['laptop.tail.net','laptop.tail.net','new.tail.net']:
+                self.listener.refresh_hosts(force=True)
+                self.conn.request('GET','/api/state',headers={'Host':host})
+                response = self.conn.getresponse()
+                response.read()
+                self.assertEqual(response.status,200)
+            self.assertNotIn('laptop.tail.net',self.listener.allowed_hosts)
 
     def test_tailnet_discovery_failure(self):
         import subprocess
