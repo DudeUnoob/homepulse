@@ -94,8 +94,53 @@ class HourlyStorage(unittest.TestCase):
             migrated = Store(path)
             self.addCleanup(migrated.db.close)
             self.assertEqual(migrated.gap,0)
+            self.assertEqual(migrated.summary()['days'][-2]['paused'],1440)
             self.assertEqual(migrated.open_alerts()[0]['id'],'cpu_high')
             self.assertEqual(migrated.alerts(),[])
             self.assertEqual(migrated.db.execute('SELECT count(*) FROM minutes').fetchone()[0],0)
             self.assertEqual(migrated.db.execute('SELECT sum(paused_min) FROM hours').fetchone()[0],40*1440-1)
             self.assertEqual(migrated.db.execute('SELECT cpu_avg FROM hours WHERE ts=0').fetchone()[0],42)
+
+    def test_long_ranges_include_stored_hours_and_current_partial_hour(self):
+        self.now = 31*86400+120
+        hour = self.now-120
+        self.db.executemany('INSERT INTO minutes(ts,cpu_avg,cpu_max) VALUES(?,?,?)',
+            [(0,1,1),(hour-8*86400,2,3),(hour-3*86400,4,5),(hour,6,9)])
+        self.store.flush()
+        self.store.batch.append(dict(ts=hour+60,**dict.fromkeys(FIELDS,8)))
+        for name, expected in [('7d',[(4,5),(7,9)]),('30d',[(2,3),(4,5),(7,9)])]:
+            points = self.store.history(name)
+            self.assertEqual([(p['cpu_avg'],p['cpu_max']) for p in points],expected)
+            self.assertEqual(points[-1]['ts'],hour)
+            self.assertEqual(set(points[-1]),{'ts',*FIELDS})
+
+    def test_previous_month_shifts_only_preceding_hours(self):
+        month = 30*86400
+        self.now = 2*month
+        self.db.executemany('INSERT INTO minutes(ts,cpu_avg) VALUES(?,?)',
+            [(0,1),(month-3600,2),(month,3),(self.now-3600,4)])
+        self.store.flush()
+        previous = self.store.history('30d',previous=True)
+        self.assertEqual([(p['ts'],p['cpu_avg']) for p in previous],[(month,1),(self.now-3600,2)])
+        self.assertEqual(set(previous[0]),{'ts',*FIELDS})
+
+    def test_daily_minutes_and_uptime_across_tiers(self):
+        import datetime
+        today = int(datetime.datetime(2026,1,15).timestamp())
+        self.now = today-3*86400
+        self.db.execute('INSERT INTO minutes(ts) VALUES(?)',(self.now,))
+        self.now += 10
+        self.store.event('stop')
+        self.now = today-60
+        self.store.event('start')
+        self.now = today+60
+        self.db.execute('INSERT INTO minutes(ts) VALUES(?)',(self.now,))
+        self.store.flush()
+        summary = self.store.summary()
+        self.assertEqual(len(summary['days']),30)
+        self.assertEqual(summary['days'][-1],dict(day=today,up=1,down=1,paused=0))
+        self.assertEqual(summary['days'][-2],dict(day=today-86400,up=0,down=0,paused=1440))
+        self.assertEqual(summary['days'][-4],dict(day=today-3*86400,up=1,down=0,paused=1439))
+        self.assertEqual(summary['24h'],50)
+        for name in ['7d','30d']:
+            self.assertAlmostEqual(summary[name],200/3)

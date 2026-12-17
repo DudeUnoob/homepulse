@@ -1,6 +1,7 @@
 import sqlite3
 import time
 from collections import deque
+from datetime import datetime, timedelta
 from statistics import fmean
 
 from .alerts import ONE_SHOT, RULES
@@ -52,22 +53,29 @@ def rollup(rows, events, hour, first_sample):
     return row
 
 
-def uptime(rows, events, now):
+def uptime(rows, events, now, hours=()):
     end = minute(now)+60
     segments = []
-    events = iter(events)
-    event = next(events, None)
-    previous = None
-    for start, stop in zip(rows, rows[1:]+[end]):
-        if segments and segments[-1]['kind']=='up':
-            segments[-1]['end'] = start+60
+
+    def append(start, stop, kind):
+        if segments and segments[-1]['kind']==kind and segments[-1]['end']==start:
+            segments[-1]['end'] = stop
         else:
-            segments.append(dict(start=start,end=start+60,kind='up'))
-        if stop > start+60:
-            while event and event[0] < start+60:
-                previous = event[1]
-                event = next(events,None)
-            segments.append(dict(start=start+60,end=stop,kind='paused' if previous=='stop' else 'down'))
+            segments.append(dict(start=start,end=stop,kind=kind))
+
+    # Older hours retain counts, but not the order of changes inside an hour.
+    for row in hours:
+        stop = row['ts']+HOUR
+        start = stop-60*(row['up_min']+row['down_min']+row['paused_min'])
+        for kind in ('up','down','paused'):
+            duration = 60*row[kind+'_min']
+            if duration:
+                append(start,start+duration,kind)
+                start += duration
+    start = hours[-1]['ts']+HOUR if hours else min(rows,default=end)
+    for ts,kind in minute_states(rows,events,start,end):
+        append(ts,ts+60,kind)
+
     result = {}
     for name, seconds in RANGES.items():
         counts = dict(up=0,down=0,paused=0)
@@ -75,7 +83,23 @@ def uptime(rows, events, now):
             counts[s['kind']] += max(0,s['end']-max(s['start'],end-seconds))
         total = counts['up']+counts['down']
         result[name] = counts['up']*100/total if total else None
-    result['segments'] = [dict(s,start=max(s['start'],end-604800)) for s in segments if s['end']>end-604800]
+    result['segments'] = [dict(s,start=max(s['start'],end-7*DAY)) for s in segments if s['end']>end-7*DAY]
+
+    today = datetime.fromtimestamp(now).replace(hour=0,minute=0,second=0,microsecond=0)
+    days = []
+    index = 0
+    for offset in range(29,-1,-1):
+        day = today-timedelta(days=offset)
+        start, stop = int(day.timestamp()), int((day+timedelta(days=1)).timestamp())
+        counts = dict(day=start,up=0,down=0,paused=0)
+        while index < len(segments) and segments[index]['start'] < stop:
+            s = segments[index]
+            counts[s['kind']] += max(0,min(stop,s['end'])-max(start,s['start']))//60
+            if s['end'] > stop:
+                break
+            index += 1
+        days.append(counts)
+    result['days'] = days
     return result
 
 
@@ -127,6 +151,9 @@ class Store:
             AND ts<? ORDER BY ts DESC LIMIT 1""",(start,)).fetchone()
         if previous:
             yield previous
+        elif self.db.execute('SELECT 1 FROM hours WHERE ts=? AND paused_min=60',(start-HOUR,)).fetchone():
+            # A long shutdown can outlive the stop event's retention window.
+            yield start-1,'stop'
         yield from self.db.execute("""SELECT ts,kind FROM events WHERE kind IN ('start','stop')
             AND ts>=? AND ts<? ORDER BY ts,rowid""",(start,end))
 
@@ -155,7 +182,7 @@ class Store:
             self._rollup(hour)
             if prune:
                 self.db.execute("""DELETE FROM minutes WHERE ts<? AND EXISTS
-                    (SELECT 1 FROM hours WHERE hours.ts=minutes.ts-minutes.ts%3600)""",(now-2*DAY,))
+                    (SELECT 1 FROM hours WHERE hours.ts=minutes.ts-minutes.ts%3600)""",(hour-2*DAY,))
                 self.db.execute('DELETE FROM hours WHERE ts<?',(hour-60*DAY,))
                 self.db.execute('DELETE FROM events WHERE ts<?',(now-30*DAY,))
         self.batch.clear()
@@ -170,6 +197,21 @@ class Store:
         shift = seconds if previous else 0
         end = time.time()-shift
         start = end-seconds
+        if name in ('7d','30d'):
+            rows = self.db.execute(f"""SELECT ts,{','.join(FIELDS)} FROM hours
+                WHERE ts>=? AND ts<? AND up_min>0 ORDER BY ts""",(start,end))
+            points = [dict(row,ts=row['ts']+shift) for row in rows]
+            if not previous:
+                hour = int(end)//HOUR*HOUR
+                partial = self.db.execute('SELECT * FROM minutes WHERE ts>=? AND ts<=? ORDER BY ts',(hour,end)).fetchall()
+                if self.batch and self.batch[0]['ts'] >= hour:
+                    ts = minute(self.batch[0]['ts'])
+                    if partial and partial[-1]['ts']==ts:
+                        partial.pop()
+                    partial.append(aggregate(self.batch,ts))
+                if partial:
+                    points.append(aggregate(partial,hour))
+            return points
         if name == '1h' and not previous:
             rows = (r for r in self.ring if r['ts'] >= start)
         else:
@@ -208,11 +250,15 @@ class Store:
         return [dict(r) for r in self.db.execute('SELECT * FROM open_alerts')]
 
     def summary(self):
-        rows = [r[0] for r in self.db.execute('SELECT ts FROM minutes ORDER BY ts')]
-        if self.batch and (not rows or rows[-1]!=minute(self.batch[0]['ts'])):
-            rows.append(minute(self.batch[0]['ts']))
-        events = self.db.execute('SELECT ts,kind FROM events ORDER BY ts')
-        result = uptime(rows, events, self.ring[-1]["ts"] if self.ring else time.time())
+        now = self.ring[-1]['ts'] if self.ring else time.time()
+        end = minute(now)+60
+        split = (end-2*DAY)//HOUR*HOUR
+        hours = self.db.execute("""SELECT ts,up_min,down_min,paused_min FROM hours
+            WHERE ts>=? AND ts<? ORDER BY ts""",((end-30*DAY)//HOUR*HOUR,split)).fetchall()
+        rows = {r[0] for r in self.db.execute('SELECT ts FROM minutes WHERE ts>=? AND ts<?',(split,end))}
+        if self.batch:
+            rows.add(minute(self.batch[0]['ts']))
+        result = uptime(rows,self._lifecycle(split,end),now,hours)
         result['monitor_s'] = time.time()-self.started
         return result
 
