@@ -100,10 +100,10 @@ function seriesFor(metric,history) {
 
 export function chart(container) {
   container.innerHTML = `
-    <div class="plot"><canvas tabindex="0"></canvas><div class="tooltip" role="status" hidden></div>
+    <div class="plot"><canvas tabindex="-1"></canvas><div class="tooltip" role="status" hidden></div>
       <div class="empty" hidden></div></div>
     <div class="records" hidden></div>
-    <div class="chart-foot"><div class="legend"></div><button class="link">View as table</button></div>`
+    <div class="chart-foot"><div class="legend"></div><button class="link" disabled>View as table</button></div>`
   const [plot,records,foot] = container.children
   const [canvas,tip,empty] = plot.children
   const [legend,toggle] = foot.children
@@ -222,9 +222,9 @@ export function chart(container) {
     tip.hidden = true
     draw()
   }
-  canvas.onfocus = () => { if (ticks && index<0) inspect(ticks.length-1) }
+  canvas.onfocus = () => { if (ticks?.length && index<0) inspect(ticks.length-1) }
   canvas.onblur = canvas.onpointerleave = () => inspect(-1)
-  canvas.onkeydown = e => {
+  function keydown(e) {
     if (e.key==='Escape') inspect(-1)
     if (e.key==='ArrowLeft') inspect(Math.max(0,index-1))
     if (e.key==='ArrowRight') inspect(Math.min(ticks.length-1,index+1))
@@ -253,9 +253,20 @@ export function chart(container) {
     if (index<0) tip.hidden = true
     canvas.setAttribute('aria-label',metric.label+'. Use arrow keys to explore.')
     empty.hidden = Boolean(ticks.length)
-    empty.textContent = 'Collecting data — the '+history.range+' view fills in as minutes pass'
+    toggle.disabled = !ticks.length
+    canvas.tabIndex = ticks.length ? 0 : -1
+    canvas.onkeydown = ticks.length ? keydown : null
     canvas.hidden = toggle.hidden = !ticks.length
     if (!ticks.length) {
+      records.replaceChildren()
+      canvas.onpointermove = canvas.onpointerdown = null
+      if (history.error) {
+        const retry = node('button','Retry','link')
+        retry.onclick = history.retry
+        empty.replaceChildren("Couldn't load "+history.range+" history ",retry)
+      } else {
+        empty.textContent = history.loading ? 'Loading '+history.range+' history…' : 'Collecting data for '+history.range
+      }
       plot.hidden = false
       records.hidden = true
       toggle.textContent = 'View as table'

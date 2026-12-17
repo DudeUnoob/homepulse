@@ -107,7 +107,6 @@ canvas {display:block;width:100%;min-width:0}
 .tooltip {position:absolute;top:4px;z-index:2;pointer-events:none;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:12px;font-size:13px;max-width:100%;color:var(--muted)}
 .tooltip strong {color:var(--ink);font-weight:600}
 .tooltip .key {margin-top:4px}
-.loading .plot {opacity:.5}
 .spread,.chart-foot,.legend,.key,#availability {display:flex;align-items:center;gap:8px}
 .spread,.chart-foot {justify-content:space-between}
 .legend,.chart-foot,#availability {flex-wrap:wrap;gap:8px 16px;font-size:13px}
