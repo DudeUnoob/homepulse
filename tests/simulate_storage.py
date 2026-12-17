@@ -13,8 +13,9 @@ def sample(ts, n):
     return dict(ts=ts,cpu=dict(total=(n%1000)/10),
                 mem=dict(used=3_000_000_000+n*123,swap_used=123_000_000+n*37),
                 load=[(n%500)/100],
-                disks=[dict(mount='/',free=750_000_000_000-n*100),
-                       dict(mount='/mnt/c',free=29_000_000_000-n*30)],
+                disks=[dict(mount='/',total=10**12,free=750_000_000_000-n*100),
+                       dict(mount='/data',total=10**12,free=500_000_000_000-n*20),
+                       dict(mount='/mnt/c',total=250_000_000_000,free=29_000_000_000-n*30)],
                 net=[dict(rx_bps=n*3.2,tx_bps=n*1.7)],
                 diskio=[dict(read_bps=n*4.7,write_bps=n*2.3)])
 
@@ -39,9 +40,10 @@ def simulate(folder):
         store.flush()
         db_size, wal_size = path.stat().st_size, wal.stat().st_size
         counts = {table:store.db.execute(f'SELECT count(*) FROM {table}').fetchone()[0]
-                  for table in ('minutes','hours','events','open_alerts')}
+                  for table in ('minutes','hours','disk_minutes','disk_hours','events','open_alerts')}
         assert store.db.execute('SELECT sum(up_min) FROM hours').fetchone()[0] == 60*1440
-        assert counts == dict(minutes=2880,hours=1440,events=60,open_alerts=0)
+        assert counts == dict(minutes=2880,hours=1440,disk_minutes=8640,disk_hours=4320,events=60,open_alerts=0)
+        assert peak <= 1_000_000, peak
         print('60 days, 86400 minutes, one fire and resolve per day')
         print(f'db={db_size} wal={wal_size} total={db_size+wal_size} peak={peak} bytes')
         print(' '.join(f'{k}={v}' for k,v in counts.items()))

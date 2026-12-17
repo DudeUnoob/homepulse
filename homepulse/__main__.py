@@ -31,7 +31,7 @@ class Monitor:
         self.disks = None
         self.unsaved = deque(maxlen=500)
         self.storage_failures = {}
-        self.collectors = collectors(config.get('watched',[]),self.publish)
+        self.collectors = collectors(config,self.publish)
         self.started = time.monotonic()
         self.last_success = {}
         self.snapshots = {}

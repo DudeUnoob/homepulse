@@ -6,7 +6,7 @@ from statistics import fmean
 
 from .alerts import ONE_SHOT, RULES
 
-FIELDS = 'cpu_avg cpu_max mem_used_avg swap_used_avg load1 root_free c_free net_rx_bps net_tx_bps disk_r_bps disk_w_bps'.split()
+FIELDS = 'cpu_avg cpu_max mem_used_avg swap_used_avg load1 net_rx_bps net_tx_bps disk_r_bps disk_w_bps'.split()
 HOUR = 3600
 DAY = 24*HOUR
 RANGES = {'1h':3600, '24h':86400, '7d':604800, '30d':2592000}
@@ -17,12 +17,12 @@ def minute(ts):
 
 
 def point(s):
-    free = {d['mount']:d['free'] for d in s['disks']}
+    disks = {d['mount']:dict(free=d['free'],total=d['total']) for d in s['disks']}
     values = [s['cpu']['total'], s['cpu']['total'], s['mem']['used'], s['mem']['swap_used'],
-              s['load'][0], free.get('/'), free.get('/mnt/c')]
+              s['load'][0]]
     for group, keys in [('net',('rx_bps','tx_bps')), ('diskio',('read_bps','write_bps'))]:
         values.extend(sum(r[k] for r in s[group]) for k in keys)
-    return dict(ts=s['ts'], **dict(zip(FIELDS, values)))
+    return dict(ts=s['ts'], disks=disks, **dict(zip(FIELDS, values)))
 
 
 def aggregate(rows, ts):
@@ -30,6 +30,15 @@ def aggregate(rows, ts):
     for key in FIELDS:
         values = [r[key] for r in rows if r[key] is not None]
         result[key] = (max(values) if key == 'cpu_max' else fmean(values)) if values else None
+    disks = {}
+    for row in rows:
+        for mount,reading in row.get('disks',{}).items():
+            disks.setdefault(mount,[]).append(reading)
+    result['disks'] = {}
+    for mount,readings in disks.items():
+        totals = [d['total'] for d in readings if d['total'] is not None]
+        result['disks'][mount] = dict(free=fmean(d['free'] for d in readings),
+                                      total=fmean(totals) if totals else None)
     return result
 
 
@@ -111,7 +120,8 @@ class Store:
         self.db.row_factory = sqlite3.Row
         self.db.executescript(f"""
             PRAGMA journal_mode=WAL;
-            PRAGMA journal_size_limit=1048576;
+            PRAGMA wal_autocheckpoint=10;
+            PRAGMA journal_size_limit=65536;
             CREATE TABLE IF NOT EXISTS hours(ts INTEGER PRIMARY KEY, {','.join(FIELDS)},
                 up_min INTEGER, down_min INTEGER, paused_min INTEGER);
             CREATE TABLE IF NOT EXISTS minutes(ts INTEGER PRIMARY KEY, {','.join(FIELDS)});
@@ -120,9 +130,11 @@ class Store:
             CREATE INDEX IF NOT EXISTS lifecycle ON events(ts) WHERE kind IN ('start','stop');
             CREATE INDEX IF NOT EXISTS alert_time ON events(ts) WHERE kind IN ('alert_fire','alert_resolve');
         """)
-        migrating = self.db.execute('PRAGMA user_version').fetchone()[0] < 2
-        if migrating:
+        version = self.db.execute('PRAGMA user_version').fetchone()[0]
+        if version < 2:
             self._migrate_alerts()
+        if version < 3:
+            self._migrate_disks()
         self.ring = deque(maxlen=3600)
         self.batch = []
         self.retry_at = 0
@@ -133,7 +145,7 @@ class Store:
         self.gap = 0
         if last is not None and (not event or event[0]!='stop'):
             self.gap = max(0,minute(self.started)-last-60)
-        self.flush(compact=migrating)
+        self.flush(compact=version < 3)
         self.event('start')
 
     def event(self, kind, detail=''):
@@ -172,10 +184,45 @@ class Store:
         yield from self.db.execute("""SELECT ts,kind FROM events WHERE kind IN ('start','stop')
             AND ts>=? AND ts<? ORDER BY ts,rowid""",(start,end))
 
+    def _migrate_disks(self):
+        with self.db:
+            self.db.execute('BEGIN')
+            for table in ('minutes','hours'):
+                self.db.execute(f"""CREATE TABLE disk_{table}(
+                    ts INTEGER, mount TEXT, free INTEGER, total INTEGER,
+                    PRIMARY KEY(ts,mount)) WITHOUT ROWID""")
+                columns = {r[1] for r in self.db.execute(f'PRAGMA table_info({table})')}
+                for field,mount in [('root_free','/'),('c_free','/mnt/c')]:
+                    if field in columns:
+                        self.db.execute(f"""INSERT INTO disk_{table}(ts,mount,free)
+                            SELECT ts,?,{field} FROM {table} WHERE {field} IS NOT NULL""",(mount,))
+                        self.db.execute(f'ALTER TABLE {table} DROP COLUMN {field}')
+            self.db.execute("UPDATE open_alerts SET id='disk_low:/',title='System low space' WHERE id='root_low'")
+            self.db.execute("UPDATE open_alerts SET id='disk_low:/mnt/c' WHERE id='c_drive_low'")
+            self.db.execute('PRAGMA user_version=3')
+
+    def _read(self,table,start,end):
+        fields = 'ts,'+','.join(FIELDS)
+        if table=='hours':
+            fields += ',up_min AS minutes'
+        rows = {r['ts']:dict(r,disks={}) for r in self.db.execute(
+            f'SELECT {fields} FROM {table} WHERE ts>=? AND ts<? ORDER BY ts',(start,end))}
+        for ts,mount,free,total in self.db.execute(
+                f'SELECT * FROM disk_{table} WHERE ts>=? AND ts<?',(start,end)):
+            rows[ts]['disks'][mount] = dict(free=free,total=total)
+        return rows
+
+    def _save(self,table,row):
+        disks = row.pop('disks')
+        self.db.execute(f'INSERT OR REPLACE INTO {table} VALUES('+','.join('?' for _ in row)+')',tuple(row.values()))
+        self.db.execute(f'DELETE FROM disk_{table} WHERE ts=?',(row['ts'],))
+        self.db.executemany(f'INSERT INTO disk_{table} VALUES(?,?,?,?)',
+            ((row['ts'],mount,d['free'],d['total']) for mount,d in disks.items()))
+
     def _write_hour(self, ts, first):
-        rows = self.db.execute('SELECT * FROM minutes WHERE ts>=? AND ts<?',(ts,ts+HOUR)).fetchall()
+        rows = self._read('minutes',ts,ts+HOUR).values()
         row = rollup(rows,self._lifecycle(ts,ts+HOUR),ts,first)
-        self.db.execute('INSERT OR REPLACE INTO hours VALUES('+','.join('?' for _ in row)+')',tuple(row.values()))
+        self._save('hours',row)
 
     def _rollup(self, hour):
         last = self.db.execute('SELECT max(ts) FROM hours').fetchone()[0]
@@ -195,7 +242,7 @@ class Store:
                 if stamp < cutoff:
                     continue
                 row = aggregate(samples,stamp)
-                self.db.execute('INSERT OR REPLACE INTO minutes VALUES('+','.join('?' for _ in row)+')',tuple(row.values()))
+                self._save('minutes',row)
                 ts = stamp//HOUR*HOUR
                 old = self.db.execute('SELECT up_min+down_min+paused_min FROM hours WHERE ts=?',(ts,)).fetchone()
                 if old:
@@ -207,6 +254,9 @@ class Store:
                 self.db.execute("""DELETE FROM minutes WHERE ts<? AND EXISTS
                     (SELECT 1 FROM hours WHERE hours.ts=minutes.ts-minutes.ts%3600)""",(hour-2*DAY,))
                 self.db.execute('DELETE FROM hours WHERE ts<?',(hour-60*DAY,))
+                self.db.execute("""DELETE FROM disk_minutes WHERE ts<? AND
+                    NOT EXISTS (SELECT 1 FROM minutes WHERE minutes.ts=disk_minutes.ts)""",(hour-2*DAY,))
+                self.db.execute('DELETE FROM disk_hours WHERE ts<?',(hour-60*DAY,))
                 self.db.execute('DELETE FROM events WHERE ts<?',(now-30*DAY,))
 
     def flush(self, *, compact=False, keep=None):
@@ -235,13 +285,11 @@ class Store:
         if name in ('7d','30d'):
             end = int(now)//HOUR*HOUR-shift
             start = end-seconds
-            rows = self.db.execute(f"""SELECT ts,{','.join(FIELDS)},up_min AS minutes FROM hours
-                WHERE ts>=? AND ts<? AND up_min>0 ORDER BY ts""",(start,end))
-            points = [dict(row,ts=row['ts']+shift) for row in rows]
+            rows = self._read('hours',start,end)
+            points = [dict(row,ts=ts+shift) for ts,row in rows.items() if row['minutes']]
             if not previous:
                 hour = end
-                rows = self.db.execute('SELECT * FROM minutes WHERE ts>=? AND ts<=?',(hour,now))
-                partial = {r['ts']:r for r in rows}
+                partial = self._read('minutes',hour,minute(now)+60)
                 for ts, samples in self._pending().items():
                     if hour <= ts <= now:
                         partial[ts] = aggregate(samples,ts)
@@ -261,7 +309,7 @@ class Store:
             return [dict(aggregate(g,g[0]['ts']),spacing=len(g)*g[0]['interval']) for g in groups]
         end = minute(now)-shift
         start = end-seconds
-        rows = self.db.execute('SELECT * FROM minutes WHERE ts>=? AND ts<? ORDER BY ts',(start,end))
+        rows = self._read('minutes',start,end).values()
         width = 120 if name=='24h' else 60
         buckets = {}
         for row in rows:
@@ -270,6 +318,7 @@ class Store:
 
     def _migrate_alerts(self):
         ids = {r.title:r.id for r in RULES if r.id not in ONE_SHOT}
+        ids.update({'Linux low space':'root_low','Windows C: low space':'c_drive_low'})
         with self.db:
             self.db.execute('BEGIN')
             self.db.execute('CREATE TABLE open_alerts(id TEXT PRIMARY KEY, title TEXT, detail TEXT, since REAL)')

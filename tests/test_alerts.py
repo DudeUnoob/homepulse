@@ -3,7 +3,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from homepulse.alerts import Alerts, RULES, Rule, request
+from homepulse.alerts import Alerts, RULES, Rule, request, disk_rule
 from homepulse.store import Store
 
 
@@ -17,12 +17,24 @@ class Rules(unittest.TestCase):
         self.assertEqual(len(logs.records),1)
         self.assertIn('broken',logs.output[0])
 
+    def test_each_mount_fires_and_restores_independently(self):
+        a = Alerts([])
+        state = dict(disks=[dict(mount=m,free=9,total=100,label=m) for m in ('/','/data')])
+        self.assertEqual([i['id'] for _,i in a.evaluate(state,0)],['disk_low:/','disk_low:/data'])
+        restored = Alerts([])
+        restored.restore(a.firing.values())
+        self.assertEqual(restored.evaluate(state,1),[])
+        state['disks'][1]['free'] = 11
+        restored.evaluate(state,2)
+        self.assertEqual(restored.evaluate(state,602)[0][1]['id'],'disk_low:/data')
+        self.assertEqual(list(restored.firing),['disk_low:/'])
+
     def test_zero_disk_total_preserves_alert(self):
-        a = Alerts([r for r in RULES if r.id=='root_low'])
+        a = Alerts([])
         a.evaluate(dict(disks=[dict(mount='/',free=1,total=100)]),0)
         for ts in (1,601):
             self.assertEqual(a.evaluate(dict(disks=[dict(mount='/',free=0,total=0)]),ts),[])
-        self.assertEqual(a.firing['root_low']['phase'],'firing')
+        self.assertEqual(a.firing['disk_low:/']['phase'],'firing')
 
     def test_incident_members_survive_partial_recovery_and_restart(self):
         store = Store(':memory:')
@@ -86,7 +98,7 @@ class Rules(unittest.TestCase):
         self.assertEqual(a.firing['low']['detail'],'8% free')
 
     def test_disk_flapping_and_interrupted_recovery(self):
-        alerts = Alerts([next(r for r in RULES if r.id=='c_drive_low')])
+        alerts = Alerts([])
 
         def tick(free, now):
             state = dict(disks=[dict(mount='/mnt/c',free=free,total=1000)])
@@ -96,7 +108,7 @@ class Rules(unittest.TestCase):
         self.assertEqual(changes,['alert_fire'])
         for free, now in [(110,7000),(96,7599),(110,7600),(104,8199),(110,8200),(110,8799)]:
             self.assertEqual(tick(free,now),[])
-            self.assertIn('c_drive_low',alerts.firing)
+            self.assertIn('disk_low:/mnt/c',alerts.firing)
         self.assertEqual(tick(110,8800),['alert_resolve'])
 
     def test_clear_thresholds(self):
@@ -160,20 +172,20 @@ class Rules(unittest.TestCase):
             self.assertEqual(tick(66,['c'])[0][0],'alert_fire')
 
     def test_recovery_reading_and_phase(self):
-        a = Alerts([next(r for r in RULES if r.id=='root_low')])
+        a = Alerts([])
         def tick(ts,free):
             return a.evaluate(dict(disks=[dict(mount='/',free=free,total=1000)]),ts)
         tick(0,90)
         self.assertEqual(tick(1,104),[])
-        self.assertEqual(a.firing['root_low']['detail'],'10.4% free')
-        self.assertEqual(a.firing['root_low']['phase'],'firing')
+        self.assertEqual(a.firing['disk_low:/']['detail'],'10.4% free')
+        self.assertEqual(a.firing['disk_low:/']['phase'],'firing')
         tick(2,120)
-        self.assertEqual(a.firing['root_low']['phase'],'clearing')
-        self.assertEqual(a.firing['root_low']['detail'],'12.0% free')
+        self.assertEqual(a.firing['disk_low:/']['phase'],'clearing')
+        self.assertEqual(a.firing['disk_low:/']['detail'],'12.0% free')
         self.assertEqual(tick(602,140)[0][1]['detail'],'14.0% free')
 
     def test_removed_disk_and_disabled_swap_resolve(self):
-        a = Alerts([r for r in RULES if r.id in ('swap_high','root_low')])
+        a = Alerts([next(r for r in RULES if r.id=='swap_high'),disk_rule('/','System')])
         a.restore([dict(id=r.id,title=r.title,detail='low',since=0) for r in a.rules])
         state = dict(disks=[],mem=dict(swap_total=0,swap_used=0))
         self.assertEqual(a.evaluate(state,1),[])

@@ -3,6 +3,7 @@ import logging
 import os
 import platform
 import pwd
+import re
 import shutil
 import subprocess
 import threading
@@ -59,13 +60,44 @@ def disk_stats(text):
             if not r[2].startswith(('ram', 'loop')) and (Path('/sys/block')/r[2]).exists()}
 
 
-def disks():
-    result = []
-    for mount, label in [('/', 'Linux'), ('/mnt/c', 'Windows C:')]:
-        if mount != '/' and not os.path.ismount(mount):
+VIRTUAL = set("""tmpfs devtmpfs overlay squashfs proc sysfs cgroup cgroup2 devpts rootfs
+    ramfs autofs debugfs securityfs tracefs pstore efivarfs bpf rpc_pipefs nfsd binfmt_misc
+    fusectl fuse.portal fuse.gvfsd-fuse mqueue configfs hugetlbfs nsfs selinuxfs""".split())
+
+
+def mounts(text, wsl):
+    for line in text.splitlines():
+        source, path, kind, *_ = line.split()
+        mount = re.sub(r'\\([0-7]{3})',lambda m: chr(int(m[1],8)),path)
+        if kind in VIRTUAL or source in ('none','drivers') or mount.startswith('/snap/'):
             continue
-        total, used, free = shutil.disk_usage(mount)
-        result.append(dict(mount=mount, label=label, total=total, used=used, free=free))
+        if wsl and (mount=='/init' or mount.startswith(('/usr/lib/wsl/','/mnt/wslg','/usr/src/'))):
+            continue
+        label = 'Windows C:' if wsl and mount=='/mnt/c' else None
+        yield dict(mount=mount,label=label)
+
+
+def disks(configured=None):
+    automatic = configured is None
+    if automatic:
+        wsl = 'microsoft' in (PROC/'version').read_text().lower()
+        configured = mounts((PROC/'self/mounts').read_text(errors='replace'),wsl)
+    result = []
+    seen = set()
+    for entry in configured:
+        mount = entry['mount']
+        try:
+            device = os.stat(mount).st_dev
+            if device in seen:
+                continue
+            total, used, free = shutil.disk_usage(mount)
+        except OSError:
+            continue
+        if automatic and total < 1024**3:
+            continue
+        seen.add(device)
+        label = entry.get('label') or ('System' if mount=='/' else mount)
+        result.append(dict(mount=mount,label=label,total=total,used=used,free=free))
     return result
 
 
@@ -175,6 +207,8 @@ def updates():
     if os.path.exists(check):
         result = subprocess.run([check], capture_output=True, text=True, timeout=180, check=True)
         return int(result.stderr.split(';')[0])
+    if not shutil.which('apt'):
+        return None
     result = subprocess.check_output(['apt','list','--upgradable'], text=True, timeout=180)
     return sum('/' in line for line in result.splitlines())
 
@@ -199,7 +233,7 @@ class Collector(NamedTuple):
         return self.interval_viewing if viewing else self.interval_idle
 
 
-def collectors(names, publish):
+def collectors(config, publish):
     def apt():
         try:
             publish('apt', dict(apt_upgradable=updates()))
@@ -207,8 +241,8 @@ def collectors(names, publish):
             logging.exception('apt check')
 
     return [
-        Collector('disks',5,60,disks),
-        Collector('services',15,30,lambda: services(names)),
+        Collector('disks',5,60,lambda: disks(config.get('disks'))),
+        Collector('services',15,30,lambda: services(config.get("watched",[]))),
         Collector('processes',3,None,Top()),
         Collector('connections',10,None,connections),
         Collector('apt',21600,21600,lambda: threading.Thread(target=apt,daemon=True).start()),

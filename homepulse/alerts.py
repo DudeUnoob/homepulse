@@ -14,7 +14,7 @@ class Rule(NamedTuple):
     severity: str = 'high'
 
 
-def disk(mount):
+def disk_rule(mount, label):
     def check(s):
         for d in s['disks']:
             if d['mount']==mount:
@@ -25,7 +25,7 @@ def disk(mount):
         return False, 'Mount removed'
     def clear(s):
         return all(d['mount']!=mount or (d['total'] and d['free']/d['total'] >= .11) for d in s['disks'])
-    return check, clear
+    return Rule('disk_low:'+mount,label+' low space',check,0,clear)
 
 
 def memory(s):
@@ -50,13 +50,9 @@ def missing(s):
     return frozenset(names), ', '.join(names) or 'All processes running'
 
 
-c_drive, c_clear = disk('/mnt/c')
-root, root_clear = disk('/')
 ONE_SHOT = {'oom','back_online'}
 
 RULES = [
-    Rule('c_drive_low','Windows C: low space',c_drive,0,c_clear),
-    Rule('root_low','Linux low space',root,0,root_clear),
     Rule('mem_high','Memory high',memory,300,
          lambda s: s['mem']['available'] > .12*s['mem']['total']),
     Rule('swap_high','Swap high',swap,300,
@@ -79,7 +75,7 @@ class Status(NamedTuple):
 
 class Alerts:
     def __init__(self, rules=RULES):
-        self.rules = rules
+        self.rules = list(rules)
         self.status = {r.id:Status() for r in rules}
         self.unknown_since = {}
         self.logged = set()
@@ -96,6 +92,10 @@ class Alerts:
         rules = {r.id:r for r in self.rules}
         for item in items:
             key = item['id']
+            if key.startswith('disk_low:') and key not in rules:
+                rule = disk_rule(key.split(':',1)[1],item['title'].removesuffix(' low space'))
+                self.rules.append(rule)
+                rules[key] = rule
             if key in rules and key not in ONE_SHOT:
                 members = frozenset(item['detail'].split(', ')) if not rules[key].clear else frozenset()
                 if key=='failed_units':
@@ -104,6 +104,13 @@ class Alerts:
 
     def evaluate(self, state, now):
         changes = []
+        if isinstance(state,dict):
+            for entry in state.get('disks',[]):
+                mount = entry['mount']
+                key = 'disk_low:'+mount
+                if key not in self.status:
+                    self.rules.append(disk_rule(mount,entry.get('label',mount)))
+                    self.status[key] = Status()
         for rule in self.rules:
             key = rule.id
             try:
@@ -114,6 +121,12 @@ class Alerts:
                     self.logged.add(key)
                 if self.status[key].phase in ('pending','clearing'):
                     self.unknown_since.setdefault(key,now)
+        if isinstance(state,dict) and 'disks' in state:
+            present = {'disk_low:'+d['mount'] for d in state['disks']}
+            for key in tuple(self.status):
+                if key.startswith('disk_low:') and key not in present and self.status[key].phase=='ok':
+                    del self.status[key]
+            self.rules = [r for r in self.rules if r.id in self.status]
         return changes
 
     def _evaluate(self, rule, state, now, changes):

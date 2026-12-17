@@ -21,7 +21,7 @@ class Storage(unittest.TestCase):
         self.addCleanup(db.db.close)
         end = int(db.started)//60*60
         with db.db:
-            db.db.executemany('INSERT INTO minutes VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
+            db.db.executemany('INSERT INTO minutes VALUES (?,?,?,?,?,?,?,?,?,?)',
                 ((end-i*60, *([i]*len(FIELDS))) for i in range(1440)))
         points = db.history('24h')
         self.assertLessEqual(len(points),900)
@@ -166,7 +166,7 @@ class HourlyStorage(unittest.TestCase):
             self.assertEqual([(p['cpu_avg'],p['cpu_max']) for p in points],expected)
             self.assertEqual(points[-1]['ts'],hour)
             self.assertEqual([p['minutes'] for p in points],[1]*(len(expected)-1)+[2])
-            self.assertEqual(set(points[-1]),{'ts','minutes',*FIELDS})
+            self.assertEqual(set(points[-1]),{'ts','minutes','disks',*FIELDS})
 
     def test_previous_month_shifts_only_preceding_hours(self):
         month = 30*86400
@@ -177,7 +177,7 @@ class HourlyStorage(unittest.TestCase):
         previous = self.store.history('30d',previous=True)
         self.assertEqual([(p['ts'],p['cpu_avg']) for p in previous],[(month,1),(self.now-3600,2)])
         self.assertEqual([p['minutes'] for p in previous],[1,1])
-        self.assertEqual(set(previous[0]),{'ts','minutes',*FIELDS})
+        self.assertEqual(set(previous[0]),{'ts','minutes','disks',*FIELDS})
 
     def test_daily_minutes_and_uptime_across_tiers(self):
         import datetime
@@ -271,3 +271,51 @@ class HourlyStorage(unittest.TestCase):
             self.store.add(dict(sample,ts=ts,interval=1))
         self.assertEqual([(r['ts'],r['spacing']) for r in self.store.history('1h')],
                          [(0,10),(10.1,10),(20.2,10),(21,4),(25,2)])
+
+    def test_disk_tiers_and_previous_periods(self):
+        for self.now in (0,60,3600):
+            self.store.add(dict(self.sample(self.now),disks=[
+                dict(mount='/data',free=100+self.now,total=5000)]))
+        self.now = 7200
+        self.store.flush()
+        self.assertEqual(self.store.history('7d')[0]['disks']['/data'],dict(free=130,total=5000))
+        self.assertEqual(self.store.history('1h',True)[0]['disks']['/data']['free'],100)
+        self.now = 2*86400
+        self.assertEqual(self.store.history('24h',True)[0]['disks']['/data']['free'],130)
+        self.now = 8*86400
+        self.store.flush()
+        self.assertEqual(self.store.history('7d',True)[0]['disks']['/data']['free'],130)
+        self.assertEqual(self.db.execute('SELECT count(*) FROM disk_minutes').fetchone()[0],0)
+        self.now = 61*86400
+        self.store.flush()
+        self.assertEqual(self.db.execute('SELECT count(*) FROM disk_hours').fetchone()[0],0)
+
+    def test_migrate_disk_columns_and_incidents_once(self):
+        import sqlite3
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        with TemporaryDirectory() as folder:
+            path = Path(folder)/'db'
+            old = sqlite3.connect(path)
+            old.executescript(f"""
+                PRAGMA user_version=2;
+                CREATE TABLE minutes(ts INTEGER PRIMARY KEY,{','.join(FIELDS)},root_free,c_free);
+                CREATE TABLE hours(ts INTEGER PRIMARY KEY,{','.join(FIELDS)},root_free,c_free,up_min,down_min,paused_min);
+                CREATE TABLE open_alerts(id TEXT PRIMARY KEY,title TEXT,detail TEXT,since REAL);
+                INSERT INTO open_alerts VALUES('root_low','Linux low space','9%',1),
+                    ('c_drive_low','Windows C: low space','8%',2);
+                INSERT INTO minutes(ts,root_free,c_free) VALUES(3600,20,NULL);
+                INSERT INTO hours(ts,root_free,c_free,up_min,down_min,paused_min) VALUES(0,30,40,60,0,0);
+            """)
+            old.close()
+            self.now = 3660
+            for _ in range(2):
+                store = Store(path)
+                try:
+                    self.assertEqual(store.history('24h')[0]['disks'],{'/':dict(free=20,total=None)})
+                    self.assertEqual(store.history('7d')[0]['disks']['/mnt/c']['free'],40)
+                    self.assertEqual({a['id']:a['since'] for a in store.open_alerts()},
+                                     {'disk_low:/':1,'disk_low:/mnt/c':2})
+                    self.assertEqual(store.db.execute('PRAGMA user_version').fetchone()[0],3)
+                finally:
+                    store.db.close()

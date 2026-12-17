@@ -49,7 +49,7 @@ class Routes(unittest.TestCase):
             state = json.load(self.conn.getresponse())
             self.assertEqual(set(state['stale']),{'disks','services'})
             self.assertIn('failed_units',state['pending'])
-            self.assertIn('root_low',[a['id'] for a in state['alerts']])
+            self.assertIn('disk_low:/',[a['id'] for a in state['alerts']])
             self.app.publish('disks',[])
             self.assertEqual(self.app.state()['stale'],['services'])
 
